@@ -1,0 +1,9 @@
+press:
+  name: Press
+  description: >
+    Press the door's button once — wall-button semantics: stops the door if
+    moving, otherwise reverses the last operation.
+  target:
+    entity:
+      integration: garage
+      domain: cover

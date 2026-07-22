@@ -1,0 +1,320 @@
+"""Offline simulation of the GarageDoor state machine invariants.
+
+Runs against a real Home Assistant runtime without starting one — mock hass,
+mock timers, controllable clock. Exercises the SPEC scenarios under the
+simplified single-window design: sensor-pure one-shot commands, collision,
+unconditional stop, early/late/edge-wins reversals, confirmable mid with
+geometry bounds, linear model checkpoints.
+
+Run inside a HA container (or venv with `homeassistant` installed):
+
+    python3 tests/simulation.py /path/to/custom_components
+"""
+
+import asyncio
+import sys
+import types
+
+CC_PATH = sys.argv[1] if len(sys.argv) > 1 else "/config/custom_components"
+sys.path.insert(0, CC_PATH)
+
+import garage.door as dm  # noqa: E402
+from garage.const import (  # noqa: E402
+    DIR_DOWN,
+    DIR_UP,
+    EVENT_COLLISION,
+    EVENT_REVERSAL,
+    EVENT_STOPPED_MID_TRAVEL,
+)
+
+# ---- harness ----------------------------------------------------------
+clock = types.SimpleNamespace(t=1000.0)
+dm.time = types.SimpleNamespace(monotonic=lambda: clock.t)
+timers = []
+
+
+def fake_call_later(hass, delay, cb):
+    e = {"delay": delay, "cb": cb, "cancelled": False}
+    timers.append(e)
+
+    def cancel():
+        e["cancelled"] = True
+
+    return cancel
+
+
+def fire_timers():
+    live = [t for t in timers if not t["cancelled"]]
+    timers.clear()
+    for t in live:
+        t["cb"](None)
+
+
+dm.async_call_later = fake_call_later
+dm.async_dispatcher_send = lambda *a, **k: None
+
+S = {"switch.btn": "off", "binary_sensor.tilt": "off"}
+presses, events = [], []
+
+
+class Hass:
+    class states:
+        @staticmethod
+        def get(eid):
+            return types.SimpleNamespace(state=S[eid]) if eid in S else None
+
+    class bus:
+        @staticmethod
+        def async_fire(t, d):
+            events.append((t, d))
+
+    class services:
+        @staticmethod
+        async def async_call(dom, svc, data, blocking=False):
+            presses.append((dom, svc))
+
+    @staticmethod
+    def async_create_task(coro):
+        return asyncio.get_event_loop().create_task(coro)
+
+
+hass = Hass()
+
+
+def press(door):
+    """Any relay press edge reaching the handler (all presses are equal)."""
+    door._handle_press()
+
+
+def tilt(door, new):
+    old = S["binary_sensor.tilt"]
+    S["binary_sensor.tilt"] = new
+    ev = types.SimpleNamespace(
+        data={
+            "old_state": types.SimpleNamespace(state=old),
+            "new_state": types.SimpleNamespace(state=new),
+        }
+    )
+    door._tilt_changed(ev)
+
+
+def count(event_type):
+    return sum(1 for e in events if e[0] == event_type)
+
+
+def ok(cond, msg):
+    print(("PASS " if cond else "FAIL ") + msg)
+    if not cond:
+        sys.exit(1)
+
+
+async def main():
+    # A) closed -> open command -> travel -> confident open
+    d = dm.GarageDoor(hass, "e1", "Test", "switch.btn", "binary_sensor.tilt", 12)
+    d.last_operation = DIR_DOWN
+    d._tilt_off_since = clock.t - 3600
+    d.modeled_position = 0.0
+    await d.async_open()
+    ok(len(presses) == 1, "A1 open pressed once")
+    press(d)
+    ok(d.motion == DIR_UP and d.last_operation == DIR_UP, "A2 motion up")
+    clock.t += 4
+    tilt(d, "on")
+    ok(d.last_closed_spell == 3604.0, "A3 closed spell recorded")
+    ok(d.model_residual == -6.7, "A4 checkpoint residual graded (33.3 vs 40)")
+    clock.t += 8.5
+    fire_timers()
+    ok(d.motion is None and d.is_open and not d.ambiguous, "A5 confident open")
+    ok(d.position_bounds == (100.0, 100.0), "A6 point bounds open")
+    ok(d.modeled_position == 100.0, "A7 model anchored at 100")
+
+    # B) collision mid-close -> confirmed mid at settle; sensor-pure recovery
+    await d.async_close()
+    ok(len(presses) == 2, "B1 close pressed once")
+    press(d)
+    ok(d.motion == DIR_DOWN, "B2 motion down")
+    clock.t += 5
+    press(d)  # a second press mid-travel (any source)
+    ok(d.motion is None and d.ambiguous and d.stopped_mid_travel, "B3 stopped")
+    ok(count(EVENT_COLLISION) == 1 and d.press_gap == 5.0, "B4 collision + gap")
+    clock.t += 12.6
+    fire_timers()  # the same window doubles as the stop confirmation
+    ok(count(EVENT_STOPPED_MID_TRAVEL) == 1, "B5 stopped event at settle")
+    ok(d.door_position == "mid" and d.position_bounds == (60.0, 100.0),
+       "B6 confirmed mid 60..100 (sensor never dropped)")
+    ok(d.modeled_position == 60.0, "B7 estimate clamped into bounds")
+    n = len(presses)
+    await d.async_open()
+    ok(len(presses) == n, "B8 open no-ops on sensor-on door (confidence != control)")
+    await d.async_close()
+    ok(len(presses) == n + 1, "B9 close presses once")
+    press(d)
+    ok(d.motion == DIR_UP, "B10 opener reverses the interrupted close (physics)")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_open and not d.ambiguous, "B11 recovered confident open")
+
+    # C) wall adoption; close-while-opening is a plain NO-OP (no deferral)
+    clock.t += 30
+    tilt(d, "off")  # wall press we never saw: adopt closing
+    ok(d.motion == DIR_DOWN, "C1 wall close adopted, window running")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_closed and not d.ambiguous, "C2 settled closed")
+    n = len(presses)
+    await d.async_open()
+    press(d)
+    ok(d.motion == DIR_UP, "C3 opening")
+    await d.async_close()
+    ok(len(presses) == n + 1, "C4 close during opening: no press, nothing queued")
+    clock.t += 4
+    tilt(d, "on")
+    clock.t += 8.5
+    fire_timers()
+    ok(d.is_open and not d.ambiguous, "C5 settled open, command long forgotten")
+
+    # D) stop mid-close; stop service is unconditional; settle says mid
+    await d.async_close()
+    press(d)
+    ok(d.motion == DIR_DOWN, "D1 closing")
+    clock.t += 2
+    press(d)
+    ok(d.motion is None and d.stopped_mid_travel, "D2 stopped by a press")
+    n = len(presses)
+    clock.t += 0.3
+    await d.async_stop()
+    ok(len(presses) == n + 1, "D3 stop bypasses the rate limit")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.door_position == "mid" and count(EVENT_STOPPED_MID_TRAVEL) == 2,
+       "D4 settle: confirmed mid + stopped event")
+
+    # E) early obstruction auto-reverse during close
+    await d.async_close()  # sensor on -> press; opener reverses interrupted close
+    press(d)
+    ok(d.motion == DIR_UP, "E1 physics: reverse of interrupted close is up")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_open, "E2 open again")
+    await d.async_close()
+    press(d)
+    ok(d.motion == DIR_DOWN, "E3 closing")
+    n_rev = count(EVENT_REVERSAL)
+    n = len(presses)
+    clock.t += 6
+    tilt(d, "off")
+    ok(d.model_residual == -10.0, "E4 falling checkpoint graded (50 vs 60)")
+    clock.t += 2
+    tilt(d, "on")  # flicker back mid-window = early reversal
+    ok(d.motion == DIR_UP and count(EVENT_REVERSAL) == n_rev + 1, "E5 reversal")
+    ok(d.last_closed_spell == 2.0, "E6 flicker spell 2s")
+    ok(len(presses) == n, "E7 no autonomous press")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_open and not d.ambiguous, "E8 settled open")
+
+    # F) boundary race: press at the end of travel, then the edge wins
+    await d.async_close()
+    press(d)
+    clock.t += 11.9
+    press(d)  # reads as a stop...
+    ok(d.stopped_mid_travel, "F1 stop presumed at boundary")
+    n_stopped = count(EVENT_STOPPED_MID_TRAVEL)
+    clock.t += 5
+    tilt(d, "off")  # ...but the close was completing: edge adopts live motion
+    ok(d.motion == DIR_DOWN and not d.stopped_mid_travel, "F2 edge wins, adopted")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_closed and not d.ambiguous, "F3 settled closed")
+    ok(count(EVENT_STOPPED_MID_TRAVEL) == n_stopped, "F4 no false stopped event")
+    ok(d.position_bounds == (0.0, 0.0), "F5 point bounds closed")
+
+    # G) canonical mid-low: open interrupted before the sensor tipped
+    await d.async_open()
+    press(d)
+    clock.t += 3
+    press(d)
+    clock.t += 12.6
+    fire_timers()
+    ok(d.door_position == "mid" and d.position_bounds == (0.0, 40.0),
+       "G1 confirmed mid 0..40 (did not open)")
+    ok(d.modeled_position == 25.0, "G2 estimate 25% within bounds")
+    ev = [e for e in events if e[0] == EVENT_STOPPED_MID_TRAVEL][-1]
+    ok(ev[1]["position_min"] == 0.0 and ev[1]["position_max"] == 40.0
+       and ev[1]["confirmed_mid"], "G3 event carries mid + bounds")
+    n = len(presses)
+    await d.async_close()
+    ok(len(presses) == n, "G4 close no-ops on sensor-off door")
+    await d.async_open()
+    press(d)
+    ok(d.motion == DIR_DOWN, "G5 physics: reverse of interrupted open is down")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_closed and not d.ambiguous, "G6 settled closed")
+
+    # H) sensor crossed during the run -> no mid claim, sensor fallback
+    await d.async_open()
+    press(d)
+    clock.t += 4
+    tilt(d, "on")  # crossing (resyncs the model to 40)
+    clock.t += 4
+    press(d)  # stop after the crossing
+    clock.t += 12.6
+    fire_timers()
+    ok(d.door_position == "open" and d.ambiguous, "H1 fallback open, ambiguous")
+    ok(d.position_bounds == (40.0, 100.0), "H2 fallback bounds 40..100")
+    ok(d.position_estimate is not None and abs(d.position_estimate - 73.3) < 0.2,
+       "H3 estimate 73.3% after checkpoint resync")
+
+    # I) late reversal: reopen seconds after a completed close
+    await d.async_close()  # sensor on -> press; reverse of interrupted up = down
+    press(d)
+    ok(d.motion == DIR_DOWN, "I1 closing")
+    clock.t += 6
+    tilt(d, "off")
+    clock.t += 6.6
+    fire_timers()
+    ok(d.is_closed and not d.ambiguous, "I2 declared confident closed")
+    n_rev = count(EVENT_REVERSAL)
+    n = len(presses)
+    clock.t += 3
+    tilt(d, "on")  # pops back open 3s after completion
+    ok(count(EVENT_REVERSAL) == n_rev + 1, "I3 late reversal reclassified")
+    ok(d.motion == DIR_UP and len(presses) == n, "I4 adopted, no press")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_open and not d.ambiguous, "I5 settled open")
+
+    # J) a reopen long after a close is a wall-open, NOT a reversal
+    await d.async_close()
+    press(d)
+    clock.t += 6
+    tilt(d, "off")
+    clock.t += 6.6
+    fire_timers()
+    ok(d.is_closed, "J1 closed")
+    n_rev = count(EVENT_REVERSAL)
+    clock.t += 60
+    tilt(d, "on")
+    ok(count(EVENT_REVERSAL) == n_rev and d.motion == DIR_UP, "J2 plain adoption")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_open, "J3 settled open")
+
+    # K) falling edge during a modeled opening = wrong direction model:
+    # the edge wins, reinterpreted as closing
+    d.last_operation = DIR_DOWN  # simulate a desynced phase (door is open)
+    await d.async_close()  # model predicts UP (wrongly)
+    press(d)
+    ok(d.motion == DIR_UP, "K1 model believes opening")
+    clock.t += 6
+    tilt(d, "off")  # reality: closing through the threshold
+    ok(d.motion == DIR_DOWN, "K2 edge wins: reinterpreted as closing")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.is_closed and not d.ambiguous, "K3 settled closed")
+
+    print("ALL SCENARIOS PASS")
+
+
+asyncio.run(main())

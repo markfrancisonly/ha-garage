@@ -1,0 +1,66 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a garage door",
+        "description": "One entry models one door: a momentary relay wired to the opener's wall button, observed by a tilt sensor.",
+        "data": {
+          "name": "Name",
+          "button_switch": "Button relay (momentary switch)",
+          "tilt_sensor": "Position sensor (on = open side)",
+          "travel_time": "Maximum travel time",
+          "sensor_trip_pct": "Sensor trip point (% open)"
+        },
+        "data_description": {
+          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1."
+        }
+      }
+    },
+    "error": {
+      "same_entity": "The relay and the position sensor must be different entities."
+    },
+    "abort": {
+      "already_configured": "A door is already configured for this relay."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Garage door settings",
+        "data": {
+          "button_switch": "Button relay (momentary switch)",
+          "tilt_sensor": "Position sensor (on = open side)",
+          "travel_time": "Maximum travel time",
+          "sensor_trip_pct": "Sensor trip point (% open)"
+        },
+        "data_description": {
+          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1."
+        }
+      }
+    },
+    "error": {
+      "same_entity": "The relay and the position sensor must be different entities."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "traveling": {
+        "name": "Traveling"
+      }
+    },
+    "sensor": {
+      "press_gap": {
+        "name": "Press gap"
+      },
+      "last_closed_spell": {
+        "name": "Last closed spell"
+      }
+    }
+  },
+  "services": {
+    "press": {
+      "name": "Press",
+      "description": "Press the door's button once — wall-button semantics: stops the door if moving, otherwise reverses the last operation."
+    }
+  }
+}

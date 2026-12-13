@@ -50,10 +50,10 @@
     },
     "sensor": {
       "press_gap": {
-        "name": "Press gap"
+        "name": "Time between last two presses"
       },
       "last_closed_spell": {
-        "name": "Last closed spell"
+        "name": "Closed time before last opening"
       }
     }
   },

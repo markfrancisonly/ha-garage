@@ -28,7 +28,7 @@ class GarageOpenSensor(BinarySensorEntity):
     """The door as a contact: on while it is not confirmed closed.
 
     What alarms, groups and scripts read instead of the raw tilt sensor. It
-    needs only the tilt sensor, so a relay that is offline does not blind it.
+    holds the last reading while the sensor or the relay is unavailable.
     """
 
     _attr_device_class = BinarySensorDeviceClass.GARAGE_DOOR
@@ -58,7 +58,7 @@ class GarageOpenSensor(BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        return self._door.tilt_available
+        return self._door.available
 
     @property
     def is_on(self) -> bool:

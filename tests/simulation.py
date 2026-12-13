@@ -112,6 +112,7 @@ def ok(cond, msg):
 async def main():
     # A) closed -> open command -> travel -> confident open
     d = dm.GarageDoor(hass, "e1", "Test", "switch.btn", "binary_sensor.tilt", 12)
+    d._tilt = False  # the sensor has reported: closed
     d.last_operation = DIR_DOWN
     d._tilt_off_since = clock.t - 3600
     d.modeled_position = 0.0
@@ -342,9 +343,6 @@ async def main():
     fire_timers()
     ok(d.door_position == "mid" and not d.tilt_on and d.confirmed_open,
        "L7 confirmed mid: on although the sensor reads closed")
-    S["binary_sensor.tilt"] = "unavailable"
-    ok(not d.tilt_available, "L8 sensor unavailable is reported")
-    S["binary_sensor.tilt"] = "off"
 
     # M) a restart: the sensor reports only after the door is set up
     S["binary_sensor.tilt"] = "unavailable"
@@ -362,6 +360,30 @@ async def main():
         "old_state": types.SimpleNamespace(state="unavailable"),
         "new_state": types.SimpleNamespace(state="off")}))
     ok(m.last_operation == DIR_UP, "M3 a later return overwrites nothing known")
+
+    # N) silent inputs: the last reading holds, nothing goes unavailable
+    n = dm.GarageDoor(hass, "e3", "Hold", "switch.btn", "binary_sensor.tilt", 12)
+    await n.async_setup()
+    ok(n.available and n.is_closed, "N1 known closed")
+    tilt(n, "unavailable")
+    ok(n.available and n.is_closed and not n.confirmed_open and not n.sensor_available,
+       "N2 sensor unavailable: still closed, and said to be silent")
+    tilt(n, "off")
+    ok(n.motion is None and n.sensor_available, "N3 same reading back: no edge")
+    tilt(n, "unavailable")
+    tilt(n, "on")
+    ok(n.motion == DIR_UP and n.confirmed_open, "N4 a different reading back is an edge")
+    clock.t += 12.6
+    fire_timers()
+    ok(n.is_open, "N5 settled open")
+    S["switch.btn"] = "unavailable"
+    before = len(presses)
+    await n.async_close()
+    await n.async_stop()
+    ok(n.available and not n.relay_available and len(presses) == before,
+       "N6 relay unavailable: door still known, no press sent")
+    S["switch.btn"] = "off"
+    tilt(n, "off")
 
     print("ALL SCENARIOS PASS")
 

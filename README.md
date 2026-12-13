@@ -38,9 +38,9 @@ closing; reed contact on the sill: ~1/~1). Add one entry per door.
   tilt sensor: it stays on through a close until the door settles, and it is
   on for a door stopped at a confirmed mid, where the tilt sensor reads closed.
 - `binary_sensor.<name>_traveling` — on while the door is in motion.
-- `sensor.<name>_press_gap` — seconds between the last two presses
+- `sensor.<name>_press_gap` ("Time between last two presses") — seconds between the last two presses
   (< travel time ⇒ a press landed mid-travel).
-- `sensor.<name>_last_closed_spell` — seconds the door stayed closed before
+- `sensor.<name>_last_closed_spell` ("Closed time before last opening") — seconds the door stayed closed before
   its last reopen (≤5s ⇒ obstruction auto-reverse flicker).
 
 ## Behavior in one paragraph

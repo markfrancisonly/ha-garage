@@ -25,6 +25,8 @@ ATTR_PREDICTED = "predicted_press_direction"
 ATTR_PRESS_GAP = "last_press_gap"
 ATTR_STOPPED_MID_TRAVEL = "stopped_mid_travel"
 ATTR_DOOR_POSITION = "door_position"
+ATTR_SENSOR_AVAILABLE = "sensor_available"
+ATTR_RELAY_AVAILABLE = "relay_available"
 ATTR_POSITION_MIN = "position_min"
 ATTR_POSITION_MAX = "position_max"
 ATTR_POSITION_ESTIMATE = "position_estimate"
@@ -122,6 +124,8 @@ class GarageCover(CoverEntity, RestoreEntity):
             ATTR_POSITION_MAX: bounds[1] if bounds else None,
             ATTR_POSITION_ESTIMATE: self._door.position_estimate,
             ATTR_MODEL_RESIDUAL: self._door.model_residual,
+            ATTR_SENSOR_AVAILABLE: self._door.sensor_available,
+            ATTR_RELAY_AVAILABLE: self._door.relay_available,
         }
 
     async def async_open_cover(self, **kwargs: Any) -> None:

@@ -74,6 +74,9 @@ class GarageDoor:
         self.ambiguous: bool = False
         self.stopped_mid_travel: bool = False
         self.door_position: str | None = None  # "closed" | "mid" | "open" | None
+        # The sensor's last reading, held while it (or the relay) is
+        # unavailable: a silent sensor is no news, not a door that vanished.
+        self._tilt: bool | None = None
         self.press_gap: float | None = None
         self.last_closed_spell: float | None = None
         # Reporting-only linear model (invariant 6): percent open, integrated
@@ -99,8 +102,9 @@ class GarageDoor:
     async def async_setup(self) -> None:
         """Attach listeners and seed state from current entity states."""
         tilt = self.hass.states.get(self.tilt_entity_id)
-        if tilt is not None and tilt.state not in _BAD_STATES:
-            self._seed(tilt.state == STATE_ON)
+        if tilt is not None and tilt.state in (STATE_ON, STATE_OFF):
+            self._tilt = tilt.state == STATE_ON
+            self._seed(self._tilt)
 
         self._unsubs.append(
             async_track_state_change_event(
@@ -160,24 +164,24 @@ class GarageDoor:
 
     @property
     def available(self) -> bool:
-        button = self.hass.states.get(self.button_entity_id)
-        tilt = self.hass.states.get(self.tilt_entity_id)
-        return (
-            button is not None
-            and tilt is not None
-            and button.state not in _BAD_STATES
-            and tilt.state not in _BAD_STATES
-        )
+        """The door is known once the sensor has reported, and stays known."""
+        return self._tilt is not None
+
+    def _alive(self, entity_id: str) -> bool:
+        state = self.hass.states.get(entity_id)
+        return state is not None and state.state not in _BAD_STATES
 
     @property
-    def tilt_available(self) -> bool:
-        tilt = self.hass.states.get(self.tilt_entity_id)
-        return tilt is not None and tilt.state not in _BAD_STATES
+    def sensor_available(self) -> bool:
+        return self._alive(self.tilt_entity_id)
+
+    @property
+    def relay_available(self) -> bool:
+        return self._alive(self.button_entity_id)
 
     @property
     def tilt_on(self) -> bool:
-        tilt = self.hass.states.get(self.tilt_entity_id)
-        return tilt is not None and tilt.state == STATE_ON
+        return self._tilt is True
 
     @property
     def predicted_press_direction(self) -> str:
@@ -298,6 +302,11 @@ class GarageDoor:
     async def _async_press(self, source: str, force: bool = False) -> None:
         """Press the relay once. The observed switch edge drives the model."""
         now = time.monotonic()
+        if not self.relay_available:
+            _LOGGER.warning(
+                "%s: press (%s) not sent, the relay is unavailable", self.name, source
+            )
+            return
         if (
             not force
             and self._last_press_mono is not None
@@ -373,18 +382,20 @@ class GarageDoor:
 
     @callback
     def _tilt_changed(self, event: Event[EventStateChangedData]) -> None:
-        old = event.data["old_state"]
         new = event.data["new_state"]
-        if new is None or old is None or old.state in _BAD_STATES:
-            if new is not None and new.state in (STATE_ON, STATE_OFF):
-                self._seed(new.state == STATE_ON)
-            self._push()
+        if new is None or new.state not in (STATE_ON, STATE_OFF):
+            self._push()  # silent sensor: the last reading holds
             return
-        if old.state == new.state or new.state not in (STATE_ON, STATE_OFF):
-            self._push()
-            return
-        now = time.monotonic()
         rising = new.state == STATE_ON
+        known, self._tilt = self._tilt, rising
+        if known is None:
+            self._seed(rising)  # first reading since start
+        if known is None or known == rising:
+            self._push()
+            return
+        # A reading that differs from the last one is an edge, whenever it
+        # arrives - also when the sensor was silent in between.
+        now = time.monotonic()
 
         if rising and self._tilt_off_since is not None:
             self.last_closed_spell = round(now - self._tilt_off_since, 1)

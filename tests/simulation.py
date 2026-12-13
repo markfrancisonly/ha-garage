@@ -386,58 +386,74 @@ async def main():
     S["switch.btn"] = "off"
     tilt(n, "off")
 
-    # O) self-tuning: a door slower than configured teaches the model once
+    # O) self-tuning by preponderance of evidence: a door slower than its
+    # setting (the sensor drops 13.1 s into a close, the window is 12.5 s)
     S["binary_sensor.tilt"] = "on"
     o = dm.GarageDoor(hass, "e4", "Slow", "switch.btn", "binary_sensor.tilt", 12)
     await o.async_setup()
-    ok(o.is_open and o.travel_time == 12, "O1 open, configured travel 12 s")
-    rev = count(EVENT_REVERSAL)
-    await o.async_close()
-    press(o)
-    clock.t += 12.6
-    fire_timers()  # the window closes before the sensor drops
-    ok(count(EVENT_REVERSAL) == rev + 1, "O2 untuned: a good close read as a reversal")
-    clock.t += 0.5
-    tilt(o, "off")  # the sensor drops 13.1 s after the press
-    ok(o.close_times == [13.1] and o.travel_time == 13.6,
-       "O3 the late edge is timed from its press: travel is now 13.6 s")
-    clock.t += 14.2
-    fire_timers()
-    ok(o.is_closed, "O4 settled closed")
-    await o.async_open()
-    press(o)
-    clock.t += 4.3
-    tilt(o, "on")
-    clock.t += 9.9
-    fire_timers()
-    ok(o.open_times == [4.3] and o.is_open, "O5 opening timed too")
-    rev = count(EVENT_REVERSAL)
-    await o.async_close()
-    press(o)
-    clock.t += 13.1
-    tilt(o, "off")
-    clock.t += 1.1
-    fire_timers()
-    ok(count(EVENT_REVERSAL) == rev and o.is_closed and not o.ambiguous,
-       "O6 tuned: the same close is a clean close")
-    ok(o.threshold_on == 31.6 and o.threshold_off == 3.7,
-       "O7 sensor flip points follow: on at 31.6 %, off at 3.7 %")
+
+    async def slow_close():
+        """One close of that door; True when it was misread as a reversal."""
+        before = count(EVENT_REVERSAL)
+        window = o.travel_time + 0.5
+        await o.async_close()
+        press(o)
+        if window < 13.1:
+            clock.t += window
+            fire_timers()  # the window closes first
+            clock.t += 13.1 - window
+            tilt(o, "off")  # the late edge is still timed from its press
+            clock.t += o.travel_time + 0.6
+            fire_timers()
+        else:
+            clock.t += 13.1
+            tilt(o, "off")
+            clock.t += window - 13.1 + 0.1
+            fire_timers()
+        return count(EVENT_REVERSAL) > before
+
+    async def reopen():
+        await o.async_open()
+        press(o)
+        clock.t += 4.3
+        tilt(o, "on")
+        clock.t += o.travel_time
+        fire_timers()
+
+    misread = []
+    for _ in range(4):
+        misread.append(await slow_close())
+        await reopen()
+    ok(all(misread) and len(o.close_times) == 4 and o.travel_time == 12,
+       "O1 four samples tune nothing: the setting stands")
+    misread.append(await slow_close())
+    ok(o.close_times == [13.1] * 5 and o.travel_time == 13.0,
+       "O2 five samples: the setting (weight 3) against 5 x 13.6 gives 13.0 s")
+    ok(o.is_closed, "O3 settled closed")
+    await reopen()
+    ok(not await slow_close() and o.is_closed and not o.ambiguous,
+       "O4 tuned: the same close is now a clean close")
+    ok(o.travel_time == 13.1, "O5 more evidence moves it further: 13.1 s")
+    ok(len(o.open_times) == 5 and o.threshold_on == 32.8 and o.threshold_off == 0.0,
+       "O6 sensor flip points follow from the measured times")
     await o.async_open()
     press(o)
     clock.t += 2
     press(o)  # stopped
     clock.t += 3
     tilt(o, "on")
-    ok(o.open_times == [4.3], "O8 an interrupted run times nothing")
-    clock.t += 12.6
+    ok(len(o.open_times) == 5, "O7 an interrupted run times nothing")
+    clock.t += 14
     fire_timers()
     kept = dm.GarageDoor(hass, "e5", "Kept", "switch.btn", "binary_sensor.tilt", 12)
     kept.restore(**o.memory())
-    ok(kept.close_times == [13.1, 13.1] and kept.travel_time == 13.6,
-       "O9 what was learned survives a restart")
-    slow = dm.GarageDoor(hass, "e6", "Fast", "switch.btn", "binary_sensor.tilt", 12)
-    slow.restore(None, None, None, [], [9.7, 9.7, 9.7])
-    ok(slow.travel_time == 12, "O10 learning never shortens the configured travel")
+    ok(kept.close_times == o.close_times and kept.travel_time == o.travel_time,
+       "O8 what was learned survives a restart")
+    fast = dm.GarageDoor(hass, "e6", "Fast", "switch.btn", "binary_sensor.tilt", 12)
+    fast.restore(None, None, None, [], [9.7] * 4)
+    ok(fast.travel_time == 12, "O9 four fast closes: the setting stands")
+    fast.restore(None, None, None, [], [9.7] * 5)
+    ok(fast.travel_time == 10.9, "O10 five: evidence shortens it too, to 10.9 s")
 
     print("ALL SCENARIOS PASS")
 

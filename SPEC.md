@@ -219,24 +219,33 @@ Hierarchy of truth, weakest last: sensor crossings and completed travels
 anchors. The model is part of the confidence layer: **reporting only,
 never an actuation input** (invariant 6).
 
-### Self-tuning
+### Self-tuning (preponderance of evidence)
 
 The door times itself. An idle press starts a stopwatch; the matching sensor
 edge stops it (rising for an opening, falling for a close), also when that
 edge arrives after the window closed. A press during travel cancels it. The
-last 10 timings each way are kept across restarts (cover attributes
-`sensor_on_seconds`, `sensor_off_seconds`).
+last 20 timings each way are kept across restarts.
 
-- `travel_time` in use (cover attribute) = the configured value, or the
-  slowest recent close + 0.5 s when that is longer. Learning only lengthens:
-  a window that closes before the sensor drops reads a good close as a
-  reversal, which is the fault that matters. The configured value is the
-  starting point and the floor.
-- The sensor flip points follow from the medians: on at
-  `median(opening) / travel_time`, off at `1 - median(closing) / travel_time`.
-  They feed the position bounds and the model checkpoints only.
+- **Minimum evidence.** Nothing is tuned on fewer than 5 timings in that
+  direction: the configured value stands as given.
+- **The configured value is a weight and the starting point.** From 5
+  timings on, `travel_time` in use = the configured value counted as 3
+  samples, averaged with each timed close counted as one, where a close says
+  "median close + 0.5 s" (the sensor drops near the end of a close). So the
+  travel time moves only as far as the evidence outweighs the setting, in
+  either direction, and the setting never drops out entirely (at 20 timings
+  it still holds 13 %).
+- The sensor flip points follow from the medians once there are 5 timings:
+  on at `median(opening) / travel_time`, off at
+  `1 - median(closing) / travel_time`. They feed the position bounds and the
+  model checkpoints only.
 
-A door slower than configured is therefore misread once, then right.
+Cover attributes: `travel_time` (in use), `travel_time_configured`,
+`sensor_on_seconds` / `sensor_off_seconds` (medians) and their `_samples`
+counts.
+
+A door slower than its setting is misread until the evidence is in: its
+closes read as reversals for the first five, then right.
 
 ### Tilt edges
 

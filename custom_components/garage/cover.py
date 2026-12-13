@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from statistics import median
 from typing import Any
 
 from homeassistant.components.cover import (
@@ -28,8 +29,11 @@ ATTR_DOOR_POSITION = "door_position"
 ATTR_SENSOR_AVAILABLE = "sensor_available"
 ATTR_RELAY_AVAILABLE = "relay_available"
 ATTR_TRAVEL_TIME = "travel_time"
-ATTR_OPEN_TIMES = "sensor_on_seconds"
-ATTR_CLOSE_TIMES = "sensor_off_seconds"
+ATTR_TRAVEL_TIME_CONFIGURED = "travel_time_configured"
+ATTR_OPEN_SECONDS = "sensor_on_seconds"
+ATTR_OPEN_SAMPLES = "sensor_on_samples"
+ATTR_CLOSE_SECONDS = "sensor_off_seconds"
+ATTR_CLOSE_SAMPLES = "sensor_off_samples"
 ATTR_POSITION_MIN = "position_min"
 ATTR_POSITION_MAX = "position_max"
 ATTR_POSITION_ESTIMATE = "position_estimate"
@@ -144,8 +148,11 @@ class GarageCover(CoverEntity, RestoreEntity):
             ATTR_SENSOR_AVAILABLE: self._door.sensor_available,
             ATTR_RELAY_AVAILABLE: self._door.relay_available,
             ATTR_TRAVEL_TIME: self._door.travel_time,
-            ATTR_OPEN_TIMES: list(self._door.open_times),
-            ATTR_CLOSE_TIMES: list(self._door.close_times),
+            ATTR_TRAVEL_TIME_CONFIGURED: self._door._travel_time_config,
+            ATTR_OPEN_SECONDS: median(opens) if (opens := self._door.open_times) else None,
+            ATTR_OPEN_SAMPLES: len(self._door.open_times),
+            ATTR_CLOSE_SECONDS: median(closes) if (closes := self._door.close_times) else None,
+            ATTR_CLOSE_SAMPLES: len(self._door.close_times),
         }
 
     async def async_open_cover(self, **kwargs: Any) -> None:

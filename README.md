@@ -56,10 +56,13 @@ auto-reversals fire `garage_reversal`.
 
 ## Self-tuning
 
-Set the travel time roughly; the door times its own closes and opens from
-press to sensor edge and lengthens the travel time when a close takes longer.
-The cover's `travel_time`, `sensor_on_seconds` and `sensor_off_seconds`
-attributes show what it uses and what it measured.
+Set the travel time roughly. The door times its own closes and opens from
+press to sensor edge. After five timed closes it starts weighing them against
+your setting (which counts as three samples), so the travel time in use moves
+toward what the door actually does, in either direction, and only as far as
+the evidence outweighs the setting. The cover's `travel_time`,
+`travel_time_configured`, `sensor_on_seconds`, `sensor_off_seconds` and
+`..._samples` attributes show what it uses and what it measured.
 
 ## Events
 

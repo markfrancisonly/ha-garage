@@ -41,11 +41,16 @@ _BAD_STATES = (None, STATE_UNKNOWN, STATE_UNAVAILABLE)
 
 # Self-tuning: the seconds from an idle press to the matching sensor edge are
 # kept for the last LEARN_KEEP clean runs each way. A plausible sample lies
-# between LEARN_MIN_S and LEARN_MAX_S. The sensor drops near the end of a
-# close, so the slowest recent close plus TRAVEL_TAIL is the travel time.
-LEARN_KEEP = 10
+# between LEARN_MIN_S and LEARN_MAX_S. Nothing is tuned on fewer than
+# LEARN_MIN_SAMPLES. From then on the configured value counts as PRIOR_WEIGHT
+# samples against the measured ones, so evidence has to outweigh it.
+# The sensor drops near the end of a close, so the typical close plus
+# TRAVEL_TAIL is what the evidence says the travel time is.
+LEARN_KEEP = 20
+LEARN_MIN_SAMPLES = 5
 LEARN_MIN_S = 1.0
 LEARN_MAX_S = 40.0
+PRIOR_WEIGHT = 3.0
 TRAVEL_TAIL = 0.5
 
 
@@ -205,27 +210,34 @@ class GarageDoor:
 
     @property
     def travel_time(self) -> float:
-        """Seconds of full travel: as configured, or longer once timed.
+        """Seconds of full travel: the configured value weighed against evidence.
 
-        Learning only lengthens it. Too short is the fault that matters: the
-        window then closes before the sensor drops and a good close is read
-        as a reversal.
+        Configured alone until LEARN_MIN_SAMPLES clean closes are timed. Then
+        the configured value counts as PRIOR_WEIGHT samples and each timed
+        close as one, so the travel time moves only as far as the evidence
+        outweighs the setting, in either direction.
         """
-        if not self.close_times:
+        n = len(self.close_times)
+        if n < LEARN_MIN_SAMPLES:
             return self._travel_time_config
-        return max(self._travel_time_config, max(self.close_times) + TRAVEL_TAIL)
+        evidence = median(self.close_times) + TRAVEL_TAIL
+        return round(
+            (PRIOR_WEIGHT * self._travel_time_config + n * evidence)
+            / (PRIOR_WEIGHT + n),
+            1,
+        )
 
     @property
     def threshold_on(self) -> float:
         """Percent open where the sensor tips on while opening."""
-        if not self.open_times:
+        if len(self.open_times) < LEARN_MIN_SAMPLES:
             return self._threshold_on_config
         return round(min(99.0, 100.0 * median(self.open_times) / self.travel_time), 1)
 
     @property
     def threshold_off(self) -> float:
         """Percent open where the sensor drops off while closing."""
-        if not self.close_times:
+        if len(self.close_times) < LEARN_MIN_SAMPLES:
             return self._threshold_off_config
         return round(
             max(0.0, 100.0 * (1 - median(self.close_times) / self.travel_time)), 1

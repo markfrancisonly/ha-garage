@@ -219,6 +219,25 @@ Hierarchy of truth, weakest last: sensor crossings and completed travels
 anchors. The model is part of the confidence layer: **reporting only,
 never an actuation input** (invariant 6).
 
+### Self-tuning
+
+The door times itself. An idle press starts a stopwatch; the matching sensor
+edge stops it (rising for an opening, falling for a close), also when that
+edge arrives after the window closed. A press during travel cancels it. The
+last 10 timings each way are kept across restarts (cover attributes
+`sensor_on_seconds`, `sensor_off_seconds`).
+
+- `travel_time` in use (cover attribute) = the configured value, or the
+  slowest recent close + 0.5 s when that is longer. Learning only lengthens:
+  a window that closes before the sensor drops reads a good close as a
+  reversal, which is the fault that matters. The configured value is the
+  starting point and the floor.
+- The sensor flip points follow from the medians: on at
+  `median(opening) / travel_time`, off at `1 - median(closing) / travel_time`.
+  They feed the position bounds and the model checkpoints only.
+
+A door slower than configured is therefore misread once, then right.
+
 ### Tilt edges
 
 **Every sensor edge carries information — always — even when the motion was

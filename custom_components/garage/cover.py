@@ -14,7 +14,7 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from . import GarageConfigEntry
 from .const import DIR_DOWN, DIR_UP, DOMAIN, SERVICE_PRESS, SIGNAL_UPDATE
@@ -27,6 +27,9 @@ ATTR_STOPPED_MID_TRAVEL = "stopped_mid_travel"
 ATTR_DOOR_POSITION = "door_position"
 ATTR_SENSOR_AVAILABLE = "sensor_available"
 ATTR_RELAY_AVAILABLE = "relay_available"
+ATTR_TRAVEL_TIME = "travel_time"
+ATTR_OPEN_TIMES = "sensor_on_seconds"
+ATTR_CLOSE_TIMES = "sensor_off_seconds"
 ATTR_POSITION_MIN = "position_min"
 ATTR_POSITION_MAX = "position_max"
 ATTR_POSITION_ESTIMATE = "position_estimate"
@@ -68,8 +71,17 @@ class GarageCover(CoverEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Restore opener memory, then subscribe to door updates."""
         await super().async_added_to_hass()
+        extra = await self.async_get_last_extra_data()
         last = await self.async_get_last_state()
-        if last is not None:
+        if extra is not None and "last_operation" in (kept := extra.as_dict()):
+            self._door.restore(
+                kept.get("last_operation"),
+                kept.get("ambiguous"),
+                kept.get("door_position"),
+                kept.get("open_times"),
+                kept.get("close_times"),
+            )
+        elif last is not None:  # stored before the door kept its own memory
             self._door.restore(
                 last.attributes.get(ATTR_LAST_OPERATION),
                 last.attributes.get(ATTR_AMBIGUOUS),
@@ -83,6 +95,11 @@ class GarageCover(CoverEntity, RestoreEntity):
                 self._handle_update,
             )
         )
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """The door's memory, kept whatever state the cover is in."""
+        return RestoredExtraData(self._door.memory())
 
     @callback
     def _handle_update(self) -> None:
@@ -126,6 +143,9 @@ class GarageCover(CoverEntity, RestoreEntity):
             ATTR_MODEL_RESIDUAL: self._door.model_residual,
             ATTR_SENSOR_AVAILABLE: self._door.sensor_available,
             ATTR_RELAY_AVAILABLE: self._door.relay_available,
+            ATTR_TRAVEL_TIME: self._door.travel_time,
+            ATTR_OPEN_TIMES: list(self._door.open_times),
+            ATTR_CLOSE_TIMES: list(self._door.close_times),
         }
 
     async def async_open_cover(self, **kwargs: Any) -> None:

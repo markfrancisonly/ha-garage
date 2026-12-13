@@ -54,6 +54,13 @@ ambiguous; the entity says so and fires `garage_collision` instead of
 guessing or retrying. Obstruction
 auto-reversals fire `garage_reversal`.
 
+## Self-tuning
+
+Set the travel time roughly; the door times its own closes and opens from
+press to sensor edge and lengthens the travel time when a close takes longer.
+The cover's `travel_time`, `sensor_on_seconds` and `sensor_off_seconds`
+attributes show what it uses and what it measured.
+
 ## Events
 
 | Event | When | Extra data |

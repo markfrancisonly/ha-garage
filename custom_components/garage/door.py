@@ -14,6 +14,7 @@ the policy layer, on its own fresh events.
 from __future__ import annotations
 
 import logging
+from statistics import median
 import time
 from typing import Any, Callable
 
@@ -37,6 +38,27 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 _BAD_STATES = (None, STATE_UNKNOWN, STATE_UNAVAILABLE)
+
+# Self-tuning: the seconds from an idle press to the matching sensor edge are
+# kept for the last LEARN_KEEP clean runs each way. A plausible sample lies
+# between LEARN_MIN_S and LEARN_MAX_S. The sensor drops near the end of a
+# close, so the slowest recent close plus TRAVEL_TAIL is the travel time.
+LEARN_KEEP = 10
+LEARN_MIN_S = 1.0
+LEARN_MAX_S = 40.0
+TRAVEL_TAIL = 0.5
+
+
+def _times(values: Any) -> list[float]:
+    """Sanitised list of learned seconds (from memory)."""
+    if not isinstance(values, list):
+        return []
+    good = [
+        float(v)
+        for v in values
+        if isinstance(v, (int, float)) and LEARN_MIN_S <= v <= LEARN_MAX_S
+    ]
+    return good[-LEARN_KEEP:]
 
 
 def _reverse(direction: str) -> str:
@@ -62,12 +84,17 @@ class GarageDoor:
         self.name = name
         self.button_entity_id = button_entity_id
         self.tilt_entity_id = tilt_entity_id
-        self.travel_time = float(travel_time)
+        self._travel_time_config = float(travel_time)
         # Percent-open flip points of the binary sensor (geometry metadata):
         # reads ON above threshold_on while opening, OFF below threshold_off
         # while closing. Tilt ~40/60; reed at the sill ~1/1.
-        self.threshold_on = float(threshold_on)
-        self.threshold_off = float(threshold_off)
+        self._threshold_on_config = float(threshold_on)
+        self._threshold_off_config = float(threshold_off)
+        # Self-tuning (see LEARN_KEEP): what the door has timed for itself.
+        self.self_tuning = True
+        self.open_times: list[float] = []
+        self.close_times: list[float] = []
+        self._timing: tuple[float, str] | None = None  # press not yet timed
 
         self.motion: str | None = None  # DIR_UP | DIR_DOWN | None
         self.last_operation: str | None = None
@@ -149,8 +176,12 @@ class GarageDoor:
         last_operation: str | None,
         ambiguous: bool | None,
         door_position: str | None = None,
+        open_times: Any = None,
+        close_times: Any = None,
     ) -> None:
         """Apply state restored by the cover entity (called before setup)."""
+        self.open_times = _times(open_times) or self.open_times
+        self.close_times = _times(close_times) or self.close_times
         if last_operation in (DIR_UP, DIR_DOWN):
             self.last_operation = last_operation
         if ambiguous is not None:
@@ -159,6 +190,59 @@ class GarageDoor:
         # sensor at setup.
         if self.ambiguous and door_position == "mid":
             self.door_position = "mid"
+
+    def memory(self) -> dict[str, Any]:
+        """What survives a restart (the cover stores it, restore() takes it)."""
+        return {
+            "last_operation": self.last_operation,
+            "ambiguous": self.ambiguous,
+            "door_position": self.door_position,
+            "open_times": list(self.open_times),
+            "close_times": list(self.close_times),
+        }
+
+    # ------------------------------------------------------------ self-tuning
+
+    @property
+    def travel_time(self) -> float:
+        """Seconds of full travel: as configured, or longer once timed.
+
+        Learning only lengthens it. Too short is the fault that matters: the
+        window then closes before the sensor drops and a good close is read
+        as a reversal.
+        """
+        if not self.close_times:
+            return self._travel_time_config
+        return max(self._travel_time_config, max(self.close_times) + TRAVEL_TAIL)
+
+    @property
+    def threshold_on(self) -> float:
+        """Percent open where the sensor tips on while opening."""
+        if not self.open_times:
+            return self._threshold_on_config
+        return round(min(99.0, 100.0 * median(self.open_times) / self.travel_time), 1)
+
+    @property
+    def threshold_off(self) -> float:
+        """Percent open where the sensor drops off while closing."""
+        if not self.close_times:
+            return self._threshold_off_config
+        return round(
+            max(0.0, 100.0 * (1 - median(self.close_times) / self.travel_time)), 1
+        )
+
+    def _learn(self, rising: bool, now: float) -> None:
+        """Time the run that the last idle press started, at its sensor edge."""
+        timing, self._timing = self._timing, None
+        if not self.self_tuning or timing is None:
+            return
+        started, direction = timing
+        elapsed = round(now - started, 1)
+        if (direction == DIR_UP) != rising or not LEARN_MIN_S <= elapsed <= LEARN_MAX_S:
+            return
+        times = self.open_times if rising else self.close_times
+        times.append(elapsed)
+        del times[:-LEARN_KEEP]
 
     # ------------------------------------------------------------ properties
 
@@ -354,6 +438,7 @@ class GarageDoor:
             self.motion = None
             self.ambiguous = True
             self.stopped_mid_travel = True
+            self._timing = None  # an interrupted run times nothing
             if gap is not None and gap < self.travel_time + 1:
                 self._fire(
                     EVENT_COLLISION,
@@ -369,6 +454,7 @@ class GarageDoor:
         else:
             # Idle press starts travel: reverse of the last operation.
             direction = self.predicted_press_direction
+            self._timing = (now, direction)
             self.motion = direction
             self.last_operation = direction
             self.stopped_mid_travel = False
@@ -396,6 +482,7 @@ class GarageDoor:
         # A reading that differs from the last one is an edge, whenever it
         # arrives - also when the sensor was silent in between.
         now = time.monotonic()
+        self._learn(rising, now)
 
         if rising and self._tilt_off_since is not None:
             self.last_closed_spell = round(now - self._tilt_off_since, 1)

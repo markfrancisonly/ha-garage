@@ -100,14 +100,7 @@ class GarageDoor:
         """Attach listeners and seed state from current entity states."""
         tilt = self.hass.states.get(self.tilt_entity_id)
         if tilt is not None and tilt.state not in _BAD_STATES:
-            if self.last_operation is None:
-                self.last_operation = DIR_UP if tilt.state == STATE_ON else DIR_DOWN
-            if tilt.state == STATE_OFF:
-                self._tilt_off_since = time.monotonic()
-            if self.door_position is None:
-                self.door_position = "open" if tilt.state == STATE_ON else "closed"
-            if self.modeled_position is None:
-                self.modeled_position = 100.0 if tilt.state == STATE_ON else 0.0
+            self._seed(tilt.state == STATE_ON)
 
         self._unsubs.append(
             async_track_state_change_event(
@@ -119,6 +112,25 @@ class GarageDoor:
                 self.hass, [self.tilt_entity_id], self._tilt_changed
             )
         )
+        # The entities wrote their first state before this seeding ran.
+        self._push()
+
+    def _seed(self, tilt_on: bool) -> None:
+        """Fill what is still unknown from a sensor reading at rest.
+
+        At setup, and again when the sensor first reports after being
+        unavailable (at a restart it usually arrives after this door).
+        """
+        if self.motion is not None:
+            return
+        if self.last_operation is None:
+            self.last_operation = DIR_UP if tilt_on else DIR_DOWN
+        if not tilt_on and self._tilt_off_since is None:
+            self._tilt_off_since = time.monotonic()
+        if self.door_position is None:
+            self.door_position = "open" if tilt_on else "closed"
+        if self.modeled_position is None:
+            self.modeled_position = 100.0 if tilt_on else 0.0
 
     @callback
     def async_shutdown(self) -> None:
@@ -158,6 +170,11 @@ class GarageDoor:
         )
 
     @property
+    def tilt_available(self) -> bool:
+        tilt = self.hass.states.get(self.tilt_entity_id)
+        return tilt is not None and tilt.state not in _BAD_STATES
+
+    @property
     def tilt_on(self) -> bool:
         tilt = self.hass.states.get(self.tilt_entity_id)
         return tilt is not None and tilt.state == STATE_ON
@@ -176,6 +193,18 @@ class GarageDoor:
     @property
     def is_closed(self) -> bool:
         return self.motion is None and not self.tilt_on
+
+    @property
+    def confirmed_open(self) -> bool:
+        """Not closed, as far as the door can confirm (the contact to consume).
+
+        On from the moment the sensor shows the door off the floor, through a
+        close until it settles closed, and while stopped at a confirmed mid.
+        A press alone proves nothing: an opening is off until the sensor tips.
+        """
+        return (
+            self.tilt_on or self.motion == DIR_DOWN or self.door_position == "mid"
+        )
 
     @property
     def position_bounds(self) -> tuple[float, float] | None:
@@ -347,6 +376,8 @@ class GarageDoor:
         old = event.data["old_state"]
         new = event.data["new_state"]
         if new is None or old is None or old.state in _BAD_STATES:
+            if new is not None and new.state in (STATE_ON, STATE_OFF):
+                self._seed(new.state == STATE_ON)
             self._push()
             return
         if old.state == new.state or new.state not in (STATE_ON, STATE_OFF):

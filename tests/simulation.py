@@ -52,6 +52,7 @@ def fire_timers():
 
 dm.async_call_later = fake_call_later
 dm.async_dispatcher_send = lambda *a, **k: None
+dm.async_track_state_change_event = lambda *a, **k: (lambda: None)
 
 S = {"switch.btn": "off", "binary_sensor.tilt": "off"}
 presses, events = [], []
@@ -313,6 +314,54 @@ async def main():
     clock.t += 12.6
     fire_timers()
     ok(d.is_closed and not d.ambiguous, "K3 settled closed")
+
+    # L) the open contact: confirmed, never claimed from a press alone
+    ok(not d.confirmed_open, "L1 off at rest, closed")
+    await d.async_open()
+    press(d)
+    ok(d.motion == DIR_UP and not d.confirmed_open, "L2 opening: off until the sensor tips")
+    clock.t += 4
+    tilt(d, "on")
+    ok(d.confirmed_open, "L3 on at the sensor edge")
+    clock.t += 8.6
+    fire_timers()
+    await d.async_close()
+    press(d)
+    clock.t += 5
+    tilt(d, "off")
+    ok(d.motion == DIR_DOWN and d.confirmed_open, "L4 closing: still on after the sensor drops")
+    clock.t += 7.6
+    fire_timers()
+    ok(d.is_closed and not d.confirmed_open, "L5 off once settled closed")
+    await d.async_open()
+    press(d)
+    clock.t += 2
+    press(d)  # stopped low, before the sensor could tip
+    ok(not d.confirmed_open, "L6 stop below the sensor: off until confirmed")
+    clock.t += 12.6
+    fire_timers()
+    ok(d.door_position == "mid" and not d.tilt_on and d.confirmed_open,
+       "L7 confirmed mid: on although the sensor reads closed")
+    S["binary_sensor.tilt"] = "unavailable"
+    ok(not d.tilt_available, "L8 sensor unavailable is reported")
+    S["binary_sensor.tilt"] = "off"
+
+    # M) a restart: the sensor reports only after the door is set up
+    S["binary_sensor.tilt"] = "unavailable"
+    m = dm.GarageDoor(hass, "e2", "Late", "switch.btn", "binary_sensor.tilt", 12)
+    await m.async_setup()
+    ok(m.door_position is None and m.last_operation is None, "M1 nothing known yet")
+    S["binary_sensor.tilt"] = "off"
+    m._tilt_changed(types.SimpleNamespace(data={
+        "old_state": types.SimpleNamespace(state="unavailable"),
+        "new_state": types.SimpleNamespace(state="off")}))
+    ok(m.door_position == "closed" and m.last_operation == DIR_DOWN and m.motion is None,
+       "M2 seeded when the sensor first reports, with no motion claimed")
+    m.last_operation = DIR_UP
+    m._tilt_changed(types.SimpleNamespace(data={
+        "old_state": types.SimpleNamespace(state="unavailable"),
+        "new_state": types.SimpleNamespace(state="off")}))
+    ok(m.last_operation == DIR_UP, "M3 a later return overwrites nothing known")
 
     print("ALL SCENARIOS PASS")
 

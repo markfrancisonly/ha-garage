@@ -33,6 +33,10 @@ closing; reed contact on the sill: ~1/~1). Add one entry per door.
   linear model, graded and resynced at every matching sensor crossing),
   `model_residual` (checkpoint truthfulness; a consistent residual means
   travel_time needs calibration).
+- `binary_sensor.<name>` — the door as a contact: on while it is not
+  confirmed closed. Point alarms, groups and scripts at this, not at the raw
+  tilt sensor: it stays on through a close until the door settles, and it is
+  on for a door stopped at a confirmed mid, where the tilt sensor reads closed.
 - `binary_sensor.<name>_traveling` — on while the door is in motion.
 - `sensor.<name>_press_gap` — seconds between the last two presses
   (< travel time ⇒ a press landed mid-travel).

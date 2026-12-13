@@ -14,7 +14,6 @@ the policy layer, on its own fresh events.
 from __future__ import annotations
 
 import logging
-from statistics import median
 import time
 from typing import Any, Callable
 
@@ -34,36 +33,11 @@ from .const import (
     MODEL_TOLERANCE,
     SIGNAL_UPDATE,
 )
+from .tuning import Tuning
 
 _LOGGER = logging.getLogger(__name__)
 
 _BAD_STATES = (None, STATE_UNKNOWN, STATE_UNAVAILABLE)
-
-# Self-tuning: the seconds from an idle press to the matching sensor edge are
-# kept for the last LEARN_KEEP clean runs each way. A plausible sample lies
-# between LEARN_MIN_S and LEARN_MAX_S. Nothing is tuned on fewer than
-# LEARN_MIN_SAMPLES. From then on the configured value counts as PRIOR_WEIGHT
-# samples against the measured ones, so evidence has to outweigh it.
-# The sensor drops near the end of a close, so the typical close plus
-# TRAVEL_TAIL is what the evidence says the travel time is.
-LEARN_KEEP = 20
-LEARN_MIN_SAMPLES = 5
-LEARN_MIN_S = 1.0
-LEARN_MAX_S = 40.0
-PRIOR_WEIGHT = 3.0
-TRAVEL_TAIL = 0.5
-
-
-def _times(values: Any) -> list[float]:
-    """Sanitised list of learned seconds (from memory)."""
-    if not isinstance(values, list):
-        return []
-    good = [
-        float(v)
-        for v in values
-        if isinstance(v, (int, float)) and LEARN_MIN_S <= v <= LEARN_MAX_S
-    ]
-    return good[-LEARN_KEEP:]
 
 
 def _reverse(direction: str) -> str:
@@ -83,23 +57,21 @@ class GarageDoor:
         travel_time: float,
         threshold_on: float = 40.0,
         threshold_off: float = 60.0,
+        self_tuning: bool = True,
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
         self.name = name
         self.button_entity_id = button_entity_id
         self.tilt_entity_id = tilt_entity_id
+        # The configured timing; self.tuning may answer differently (tuning.py).
         self._travel_time_config = float(travel_time)
         # Percent-open flip points of the binary sensor (geometry metadata):
         # reads ON above threshold_on while opening, OFF below threshold_off
         # while closing. Tilt ~40/60; reed at the sill ~1/1.
         self._threshold_on_config = float(threshold_on)
         self._threshold_off_config = float(threshold_off)
-        # Self-tuning (see LEARN_KEEP): what the door has timed for itself.
-        self.self_tuning = True
-        self.open_times: list[float] = []
-        self.close_times: list[float] = []
-        self._timing: tuple[float, str] | None = None  # press not yet timed
+        self.tuning = Tuning(travel_time, threshold_on, threshold_off, self_tuning)
 
         self.motion: str | None = None  # DIR_UP | DIR_DOWN | None
         self.last_operation: str | None = None
@@ -185,8 +157,7 @@ class GarageDoor:
         close_times: Any = None,
     ) -> None:
         """Apply state restored by the cover entity (called before setup)."""
-        self.open_times = _times(open_times) or self.open_times
-        self.close_times = _times(close_times) or self.close_times
+        self._observe("restore", open_times, close_times)
         if last_operation in (DIR_UP, DIR_DOWN):
             self.last_operation = last_operation
         if ambiguous is not None:
@@ -202,59 +173,37 @@ class GarageDoor:
             "last_operation": self.last_operation,
             "ambiguous": self.ambiguous,
             "door_position": self.door_position,
-            "open_times": list(self.open_times),
-            "close_times": list(self.close_times),
+            **self.tuning.memory(),
         }
 
-    # ------------------------------------------------------------ self-tuning
+    # ---------------------------------------------- timing (tuning.py, optional)
+
+    def _lookup(self, name: str, configured: float) -> float:
+        """Ask the tuning for a value; the configured one if it cannot say."""
+        try:
+            return float(getattr(self.tuning, name))
+        except Exception:  # noqa: BLE001 - tuning must never stop the door
+            _LOGGER.exception("%s: tuning lookup %s failed", self.name, name)
+            return configured
+
+    def _observe(self, report: str, *args: Any) -> None:
+        """Tell the tuning what happened; it is not part of the operation."""
+        try:
+            getattr(self.tuning, report)(*args)
+        except Exception:  # noqa: BLE001 - tuning must never stop the door
+            _LOGGER.exception("%s: tuning %s failed", self.name, report)
 
     @property
     def travel_time(self) -> float:
-        """Seconds of full travel: the configured value weighed against evidence.
-
-        Configured alone until LEARN_MIN_SAMPLES clean closes are timed. Then
-        the configured value counts as PRIOR_WEIGHT samples and each timed
-        close as one, so the travel time moves only as far as the evidence
-        outweighs the setting, in either direction.
-        """
-        n = len(self.close_times)
-        if n < LEARN_MIN_SAMPLES:
-            return self._travel_time_config
-        evidence = median(self.close_times) + TRAVEL_TAIL
-        return round(
-            (PRIOR_WEIGHT * self._travel_time_config + n * evidence)
-            / (PRIOR_WEIGHT + n),
-            1,
-        )
+        return self._lookup("travel_time", self._travel_time_config)
 
     @property
     def threshold_on(self) -> float:
-        """Percent open where the sensor tips on while opening."""
-        if len(self.open_times) < LEARN_MIN_SAMPLES:
-            return self._threshold_on_config
-        return round(min(99.0, 100.0 * median(self.open_times) / self.travel_time), 1)
+        return self._lookup("threshold_on", self._threshold_on_config)
 
     @property
     def threshold_off(self) -> float:
-        """Percent open where the sensor drops off while closing."""
-        if len(self.close_times) < LEARN_MIN_SAMPLES:
-            return self._threshold_off_config
-        return round(
-            max(0.0, 100.0 * (1 - median(self.close_times) / self.travel_time)), 1
-        )
-
-    def _learn(self, rising: bool, now: float) -> None:
-        """Time the run that the last idle press started, at its sensor edge."""
-        timing, self._timing = self._timing, None
-        if not self.self_tuning or timing is None:
-            return
-        started, direction = timing
-        elapsed = round(now - started, 1)
-        if (direction == DIR_UP) != rising or not LEARN_MIN_S <= elapsed <= LEARN_MAX_S:
-            return
-        times = self.open_times if rising else self.close_times
-        times.append(elapsed)
-        del times[:-LEARN_KEEP]
+        return self._lookup("threshold_off", self._threshold_off_config)
 
     # ------------------------------------------------------------ properties
 
@@ -450,7 +399,7 @@ class GarageDoor:
             self.motion = None
             self.ambiguous = True
             self.stopped_mid_travel = True
-            self._timing = None  # an interrupted run times nothing
+            self._observe("run_interrupted")
             if gap is not None and gap < self.travel_time + 1:
                 self._fire(
                     EVENT_COLLISION,
@@ -466,7 +415,7 @@ class GarageDoor:
         else:
             # Idle press starts travel: reverse of the last operation.
             direction = self.predicted_press_direction
-            self._timing = (now, direction)
+            self._observe("run_started", now, direction)
             self.motion = direction
             self.last_operation = direction
             self.stopped_mid_travel = False
@@ -494,7 +443,7 @@ class GarageDoor:
         # A reading that differs from the last one is an edge, whenever it
         # arrives - also when the sensor was silent in between.
         now = time.monotonic()
-        self._learn(rising, now)
+        self._observe("sensor_edge", rising, now)
 
         if rising and self._tilt_off_since is not None:
             self.last_closed_spell = round(now - self._tilt_off_since, 1)
@@ -586,6 +535,7 @@ class GarageDoor:
     def _settle(self, _now: Any) -> None:
         """The window expired quietly — judge what the run or stop meant."""
         self._window_unsub = None
+        self._observe("run_settled")
         tilt_on = self.tilt_on
         direction = self.motion
         pre = self._current_modeled()

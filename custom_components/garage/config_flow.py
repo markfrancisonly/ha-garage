@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -25,6 +26,7 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_BUTTON,
+    CONF_SELF_TUNING,
     CONF_TILT,
     CONF_TRAVEL_TIME,
     CONF_TRIP,
@@ -72,6 +74,9 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_TRIP, default=defaults.get(CONF_TRIP, DEFAULT_TRIP)
             ): _PERCENT_SELECTOR,
+            vol.Required(
+                CONF_SELF_TUNING, default=defaults.get(CONF_SELF_TUNING, True)
+            ): BooleanSelector(),
         }
     )
 
@@ -133,6 +138,7 @@ class GarageOptionsFlow(OptionsFlow):
             CONF_TILT: opt(CONF_TILT),
             CONF_TRAVEL_TIME: opt(CONF_TRAVEL_TIME, DEFAULT_TRAVEL_TIME),
             CONF_TRIP: opt(CONF_TRIP, DEFAULT_TRIP),
+            CONF_SELF_TUNING: opt(CONF_SELF_TUNING, True),
         }
         return self.async_show_form(
             step_id="init", data_schema=_schema(defaults), errors=errors

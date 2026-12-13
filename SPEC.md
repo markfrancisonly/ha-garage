@@ -219,33 +219,42 @@ Hierarchy of truth, weakest last: sensor crossings and completed travels
 anchors. The model is part of the confidence layer: **reporting only,
 never an actuation input** (invariant 6).
 
-### Self-tuning (preponderance of evidence)
+### Self-tuning (optional, `tuning.py`)
 
-The door times itself. An idle press starts a stopwatch; the matching sensor
-edge stops it (rising for an opening, falling for a close), also when that
-edge arrives after the window closed. A press during travel cancels it. The
-last 20 timings each way are kept across restarts.
+The door runs on its configured travel time and sensor flip points. Tuning is
+a separate module the door only reports to (run started, run interrupted,
+sensor edge, run settled) and looks values up from. It never presses, decides
+or holds door state; a failure in it is logged and the door carries on with
+its configured values. The `self_tuning` option (default on) switches the
+lookups; off, they return the configured values, and timing continues so the
+evidence can be read first.
+
+An idle press starts a stopwatch; the matching sensor edge stops it (rising
+for an opening, falling for a close), also when that edge arrives after the
+window closed. A press during travel cancels it. The last 20 timings each way
+are kept across restarts.
 
 - **Minimum evidence.** Nothing is tuned on fewer than 5 timings in that
-  direction: the configured value stands as given.
+  direction.
 - **The configured value is a weight and the starting point.** From 5
   timings on, `travel_time` in use = the configured value counted as 3
-  samples, averaged with each timed close counted as one, where a close says
-  "median close + 0.5 s" (the sensor drops near the end of a close). So the
-  travel time moves only as far as the evidence outweighs the setting, in
-  either direction, and the setting never drops out entirely (at 20 timings
-  it still holds 13 %).
+  samples, averaged with each timed close counted as one. It moves only as
+  far as the evidence outweighs the setting, in either direction; at 20
+  timings the setting still holds 13 %.
+- **It errs long.** What the closes say is their slowest, setting aside the
+  single slowest (one freak timing changes nothing), plus 1 s. Too long only
+  confirms "closed" a little later; too short reads a good close as a
+  reversal.
+- **Steady during a run.** Answers change only when the door has settled, or
+  on restore.
 - The sensor flip points follow from the medians once there are 5 timings:
   on at `median(opening) / travel_time`, off at
   `1 - median(closing) / travel_time`. They feed the position bounds and the
   model checkpoints only.
 
-Cover attributes: `travel_time` (in use), `travel_time_configured`,
-`sensor_on_seconds` / `sensor_off_seconds` (medians) and their `_samples`
-counts.
-
-A door slower than its setting is misread until the evidence is in: its
-closes read as reversals for the first five, then right.
+Cover attributes: `self_tuning`, `travel_time` (in use),
+`travel_time_configured`, `sensor_on_seconds` / `sensor_off_seconds`
+(medians) and their `_samples` counts.
 
 ### Tilt edges
 

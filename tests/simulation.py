@@ -113,7 +113,7 @@ async def main():
     # A) closed -> open command -> travel -> confident open
     d = dm.GarageDoor(hass, "e1", "Test", "switch.btn", "binary_sensor.tilt", 12)
     d._tilt = False  # the sensor has reported: closed
-    d.self_tuning = False  # scenarios A-L use the configured timing as given
+    d.tuning.enabled = False  # scenarios A-L use the configured timing as given
     d.last_operation = DIR_DOWN
     d._tilt_off_since = clock.t - 3600
     d.modeled_position = 0.0
@@ -424,17 +424,17 @@ async def main():
     for _ in range(4):
         misread.append(await slow_close())
         await reopen()
-    ok(all(misread) and len(o.close_times) == 4 and o.travel_time == 12,
+    ok(all(misread) and len(o.tuning.close_times) == 4 and o.travel_time == 12,
        "O1 four samples tune nothing: the setting stands")
     misread.append(await slow_close())
-    ok(o.close_times == [13.1] * 5 and o.travel_time == 13.0,
-       "O2 five samples: the setting (weight 3) against 5 x 13.6 gives 13.0 s")
+    ok(o.tuning.close_times == [13.1] * 5 and o.travel_time == 13.3,
+       "O2 five samples: the setting (weight 3) against 5 x 14.1 gives 13.3 s")
     ok(o.is_closed, "O3 settled closed")
     await reopen()
     ok(not await slow_close() and o.is_closed and not o.ambiguous,
        "O4 tuned: the same close is now a clean close")
-    ok(o.travel_time == 13.1, "O5 more evidence moves it further: 13.1 s")
-    ok(len(o.open_times) == 5 and o.threshold_on == 32.8 and o.threshold_off == 0.0,
+    ok(o.travel_time == 13.4, "O5 more evidence moves it further: 13.4 s")
+    ok(len(o.tuning.open_times) == 5 and o.threshold_on == 32.1 and o.threshold_off == 2.2,
        "O6 sensor flip points follow from the measured times")
     await o.async_open()
     press(o)
@@ -442,18 +442,67 @@ async def main():
     press(o)  # stopped
     clock.t += 3
     tilt(o, "on")
-    ok(len(o.open_times) == 5, "O7 an interrupted run times nothing")
+    ok(len(o.tuning.open_times) == 5, "O7 an interrupted run times nothing")
     clock.t += 14
     fire_timers()
     kept = dm.GarageDoor(hass, "e5", "Kept", "switch.btn", "binary_sensor.tilt", 12)
     kept.restore(**o.memory())
-    ok(kept.close_times == o.close_times and kept.travel_time == o.travel_time,
+    ok(kept.tuning.close_times == o.tuning.close_times and kept.travel_time == o.travel_time,
        "O8 what was learned survives a restart")
     fast = dm.GarageDoor(hass, "e6", "Fast", "switch.btn", "binary_sensor.tilt", 12)
     fast.restore(None, None, None, [], [9.7] * 4)
     ok(fast.travel_time == 12, "O9 four fast closes: the setting stands")
     fast.restore(None, None, None, [], [9.7] * 5)
-    ok(fast.travel_time == 10.9, "O10 five: evidence shortens it too, to 10.9 s")
+    ok(fast.travel_time == 11.2, "O10 five: evidence shortens it too, to 11.2 s")
+    fast.restore(None, None, None, [], [9.7] * 4 + [33.0])
+    ok(fast.travel_time == 11.2, "O11 one freak timing changes nothing")
+    fast.restore(None, None, None, [], [12.8, 13.0, 13.1, 13.2, 13.3, 13.9])
+    ok(fast.travel_time == 13.5 and fast.travel_time + 0.5 > 13.9,
+       "O12 it errs long: the window still covers the slowest close seen")
+
+    # P) self-tuning is optional and outside the operation
+    off = dm.GarageDoor(hass, "e7", "Off", "switch.btn", "binary_sensor.tilt", 12,
+                        self_tuning=False)
+    off.restore(None, None, None, [4.3] * 6, [13.1] * 6)
+    ok(off.travel_time == 12 and off.threshold_on == 40 and off.threshold_off == 60,
+       "P1 switched off: the configured values are used as set")
+    ok(off.tuning.summary()["sensor_off_samples"] == 6 and off.tuning.summary()["sensor_off_seconds"] == 13.1,
+       "P2 ... while the evidence is still kept and shown")
+
+    class Broken:
+        def __getattr__(self, name):
+            raise RuntimeError("tuning is broken")
+
+    S["binary_sensor.tilt"] = "off"
+    b = dm.GarageDoor(hass, "e8", "Broken", "switch.btn", "binary_sensor.tilt", 12)
+    await b.async_setup()
+    steady = b.travel_time
+    b.tuning.close_times = [20.0] * 6
+    await b.async_open()
+    press(b)
+    clock.t += 4
+    tilt(b, "on")
+    ok(b.travel_time == steady, "P3 no answer changes while the door is moving")
+    clock.t += 8.6
+    fire_timers()
+    ok(b.travel_time > steady, "P4 ... only once it has settled")
+    await b.async_close()
+    press(b)
+    clock.t += 13
+    tilt(b, "off")
+    clock.t += 9
+    fire_timers()
+    b.tuning = Broken()
+    dm._LOGGER.exception = lambda *a, **k: None
+    before = len(presses)
+    await b.async_open()
+    press(b)
+    clock.t += 4
+    tilt(b, "on")
+    clock.t += 8.6
+    fire_timers()
+    ok(len(presses) == before + 1 and b.is_open and b.travel_time == 12,
+       "P5 a failing tuning stops nothing: the door runs on its configured timing")
 
     print("ALL SCENARIOS PASS")
 

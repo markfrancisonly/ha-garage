@@ -8,11 +8,14 @@
           "name": "Name",
           "button_switch": "Button relay (momentary switch)",
           "tilt_sensor": "Position sensor (on = open side)",
-          "travel_time": "Maximum travel time",
-          "sensor_trip_pct": "Sensor trip point (% open)"
+          "travel_time": "Travel time",
+          "sensor_trip_pct": "Sensor trip point (% open)",
+          "self_tuning": "Self-tuning"
         },
         "data_description": {
-          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1."
+          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1.",
+          "self_tuning": "Weigh the travel time against the door's own measured closes, once there are at least five. Off: the travel time is used exactly as set.",
+          "travel_time": "Seconds for a full open or close. With self-tuning on, this is the starting point and carries the weight of three measured closes."
         }
       }
     },
@@ -30,11 +33,14 @@
         "data": {
           "button_switch": "Button relay (momentary switch)",
           "tilt_sensor": "Position sensor (on = open side)",
-          "travel_time": "Maximum travel time",
-          "sensor_trip_pct": "Sensor trip point (% open)"
+          "travel_time": "Travel time",
+          "sensor_trip_pct": "Sensor trip point (% open)",
+          "self_tuning": "Self-tuning"
         },
         "data_description": {
-          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1."
+          "sensor_trip_pct": "Percent open at which the sensor flips. Tilt sensor: ~40. Reed contact on the sill: ~1.",
+          "self_tuning": "Weigh the travel time against the door's own measured closes, once there are at least five. Off: the travel time is used exactly as set.",
+          "travel_time": "Seconds for a full open or close. With self-tuning on, this is the starting point and carries the weight of three measured closes."
         }
       }
     },

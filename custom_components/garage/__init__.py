@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_BUTTON,
+    CONF_SELF_TUNING,
     CONF_THRESHOLD_OFF,
     CONF_THRESHOLD_ON,
     CONF_TILT,
@@ -39,6 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GarageConfigEntry) -> bo
         _opt(entry, CONF_TRAVEL_TIME, 12.0),
         _opt(entry, CONF_THRESHOLD_ON, trip),
         _opt(entry, CONF_THRESHOLD_OFF, trip),
+        bool(_opt(entry, CONF_SELF_TUNING, True)),
     )
     entry.runtime_data = door
 

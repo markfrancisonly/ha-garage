@@ -7,6 +7,7 @@ DOMAIN = "garage"
 CONF_BUTTON = "button_switch"
 CONF_TILT = "tilt_sensor"
 CONF_TRAVEL_TIME = "travel_time"
+CONF_SELF_TUNING = "self_tuning"
 
 DEFAULT_TRAVEL_TIME = 12.0
 MIN_TRAVEL_TIME = 5.0

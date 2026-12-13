@@ -54,13 +54,16 @@ ambiguous; the entity says so and fires `garage_collision` instead of
 guessing or retrying. Obstruction
 auto-reversals fire `garage_reversal`.
 
-## Self-tuning
+## Self-tuning (optional)
 
 Set the travel time roughly. The door times its own closes and opens from
-press to sensor edge. After five timed closes it starts weighing them against
-your setting (which counts as three samples), so the travel time in use moves
-toward what the door actually does, in either direction, and only as far as
-the evidence outweighs the setting. The cover's `travel_time`,
+press to sensor edge. After five timed closes it weighs them against your
+setting (which counts as three samples), so the travel time in use moves
+toward what the door actually does, and only as far as the evidence
+outweighs the setting. It errs long, ignores a single freak timing, and never
+changes a value while the door is moving. Switch it off per door in the
+door's settings: the travel time is then used exactly as set, and the
+measurements are still shown. The cover's `self_tuning`, `travel_time`,
 `travel_time_configured`, `sensor_on_seconds`, `sensor_off_seconds` and
 `..._samples` attributes show what it uses and what it measured.
 

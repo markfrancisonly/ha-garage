@@ -1,0 +1,153 @@
+"""Optional self-tuning for a garage door: it watches, and it answers lookups.
+
+The door (door.py) runs on its configured travel time and sensor flip points.
+This module only times what the door tells it about and, when switched on,
+answers what those values should be. It never presses, decides or holds door
+state. Switched off, or with too little evidence, every lookup returns the
+configured value; it keeps timing either way, so the evidence can be read
+before it is trusted.
+
+Built to make the door steadier, never touchier:
+
+- Preponderance of evidence. Nothing is tuned on fewer than MIN_SAMPLES
+  timings in a direction. From then on the configured value counts as
+  PRIOR_WEIGHT samples against the measured ones, so the answer moves only as
+  far as the evidence outweighs the setting, in either direction.
+- It errs long. What a set of closes says is its slowest close, setting aside
+  the single slowest (one freak timing changes nothing), plus TRAVEL_TAIL. A
+  travel time that is too long only confirms "closed" a little later; one
+  that is too short reads a good close as a reversal.
+- It is steady during a run. Answers change only when the door reports it has
+  settled, or on restore, never while it is moving.
+"""
+
+from __future__ import annotations
+
+from statistics import median
+from typing import Any
+
+from .const import DIR_UP
+
+KEEP = 20  # timings kept per direction
+MIN_SAMPLES = 5
+PRIOR_WEIGHT = 3.0
+MIN_SECONDS = 1.0  # a plausible press-to-edge time lies between these
+MAX_SECONDS = 40.0
+# The sensor drops near the end of a close; the travel is taken as this much
+# longer than the slowest trusted close, so the window has room to spare.
+TRAVEL_TAIL = 1.0
+
+
+def _times(values: Any) -> list[float]:
+    """Sanitised list of timings (from memory)."""
+    if not isinstance(values, list):
+        return []
+    good = [
+        float(v)
+        for v in values
+        if isinstance(v, (int, float)) and MIN_SECONDS <= v <= MAX_SECONDS
+    ]
+    return good[-KEEP:]
+
+
+class Tuning:
+    """Timings of one door's clean runs, and what they say."""
+
+    def __init__(
+        self,
+        travel_time: float,
+        threshold_on: float,
+        threshold_off: float,
+        enabled: bool = True,
+    ) -> None:
+        self.enabled = enabled
+        self.configured_travel_time = float(travel_time)
+        self.configured_threshold_on = float(threshold_on)
+        self.configured_threshold_off = float(threshold_off)
+        self.open_times: list[float] = []
+        self.close_times: list[float] = []
+        self._started: tuple[float, str] | None = None  # a run not yet timed
+        self.travel_time = self.configured_travel_time
+        self.threshold_on = self.configured_threshold_on
+        self.threshold_off = self.configured_threshold_off
+
+    # ------------------------------------------------- what the door reports
+
+    def run_started(self, now: float, direction: str) -> None:
+        """An idle press started a run."""
+        self._started = (now, direction)
+
+    def run_interrupted(self) -> None:
+        """A press landed during travel: this run times nothing."""
+        self._started = None
+
+    def sensor_edge(self, rising: bool, now: float) -> None:
+        """The sensor flipped: time the run it belongs to, if it is clean."""
+        started, self._started = self._started, None
+        if started is None:
+            return
+        began, direction = started
+        elapsed = round(now - began, 1)
+        if (direction == DIR_UP) != rising or not MIN_SECONDS <= elapsed <= MAX_SECONDS:
+            return
+        times = self.open_times if rising else self.close_times
+        times.append(elapsed)
+        del times[:-KEEP]
+
+    def run_settled(self) -> None:
+        """The door is at rest: the answers may follow the evidence now."""
+        self._refresh()
+
+    # --------------------------------------------------------------- lookups
+    # travel_time, threshold_on and threshold_off are plain attributes: what
+    # the door reads. _refresh() is the only place they change.
+
+    def _tuned(self, times: list[float]) -> bool:
+        return self.enabled and len(times) >= MIN_SAMPLES
+
+    def _refresh(self) -> None:
+        travel = self.configured_travel_time
+        if self._tuned(self.close_times):
+            n = len(self.close_times)
+            evidence = sorted(self.close_times)[-2] + TRAVEL_TAIL
+            travel = round(
+                (PRIOR_WEIGHT * self.configured_travel_time + n * evidence)
+                / (PRIOR_WEIGHT + n),
+                1,
+            )
+        self.travel_time = travel
+        self.threshold_on = (
+            round(min(99.0, 100.0 * median(self.open_times) / travel), 1)
+            if self._tuned(self.open_times)
+            else self.configured_threshold_on
+        )
+        self.threshold_off = (
+            round(max(0.0, 100.0 * (1 - median(self.close_times) / travel)), 1)
+            if self._tuned(self.close_times)
+            else self.configured_threshold_off
+        )
+
+    def summary(self) -> dict[str, Any]:
+        """For display: what it uses and what it measured."""
+        return {
+            "self_tuning": self.enabled,
+            "travel_time": self.travel_time,
+            "travel_time_configured": self.configured_travel_time,
+            "sensor_on_seconds": median(self.open_times) if self.open_times else None,
+            "sensor_on_samples": len(self.open_times),
+            "sensor_off_seconds": median(self.close_times) if self.close_times else None,
+            "sensor_off_samples": len(self.close_times),
+        }
+
+    # ---------------------------------------------------------------- memory
+
+    def memory(self) -> dict[str, list[float]]:
+        return {
+            "open_times": list(self.open_times),
+            "close_times": list(self.close_times),
+        }
+
+    def restore(self, open_times: Any = None, close_times: Any = None) -> None:
+        self.open_times = _times(open_times) or self.open_times
+        self.close_times = _times(close_times) or self.close_times
+        self._refresh()

@@ -45,7 +45,8 @@
       }
     },
     "error": {
-      "same_entity": "The relay and the position sensor must be different entities."
+      "same_entity": "The relay and the position sensor must be different entities.",
+      "already_configured": "A door is already configured for this relay."
     }
   },
   "entity": {

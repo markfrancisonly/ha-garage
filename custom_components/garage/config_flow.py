@@ -123,13 +123,23 @@ class GarageOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Manage options (stored wholesale; options win over data)."""
         errors: dict[str, str] = {}
-        if user_input is not None:
-            if user_input[CONF_BUTTON] == user_input[CONF_TILT]:
-                errors["base"] = "same_entity"
-            else:
-                return self.async_create_entry(title="", data=user_input)
-
         entry = self.config_entry
+        if user_input is not None:
+            button = user_input[CONF_BUTTON]
+            owner = self.hass.config_entries.async_entry_for_domain_unique_id(
+                DOMAIN, button
+            )
+            if button == user_input[CONF_TILT]:
+                errors["base"] = "same_entity"
+            elif owner is not None and owner.entry_id != entry.entry_id:
+                errors["base"] = "already_configured"
+            else:
+                # The relay is the entry's unique id. Both in one update, so
+                # the entry reloads once; the options below change nothing more.
+                self.hass.config_entries.async_update_entry(
+                    entry, unique_id=button, options=user_input
+                )
+                return self.async_create_entry(title="", data=user_input)
 
         def opt(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))

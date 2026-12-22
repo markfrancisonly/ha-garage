@@ -18,7 +18,11 @@ import types
 CC_PATH = sys.argv[1] if len(sys.argv) > 1 else "/config/custom_components"
 sys.path.insert(0, CC_PATH)
 
+import voluptuous as vol  # noqa: E402
+
 import garage.door as dm  # noqa: E402
+from garage import trip_points  # noqa: E402
+from garage.config_flow import GarageOptionsFlow  # noqa: E402
 from garage.const import (  # noqa: E402
     DIR_DOWN,
     DIR_UP,
@@ -679,6 +683,51 @@ async def main():
     clock.t += 12.6
     fire_timers()
     ok(v.door_position is None and count(EVENT_STOPPED_MID_TRAVEL) == before, "W5 no position claimed for the stop")
+
+    # X) settings: what is saved in the options is what the door uses
+    def entry(options=None, unique_id="switch.btn", **data):
+        return types.SimpleNamespace(
+            entry_id=unique_id, unique_id=unique_id, options=options or {},
+            data={"button_switch": unique_id, "tilt_sensor": "binary_sensor.tilt", **data})
+
+    legacy = {"sensor_on_above_pct": 35.0, "sensor_off_below_pct": 60.0}
+    ok(trip_points(entry(**legacy)) == (35.0, 60.0), "X1 an old entry keeps its two flip points")
+    ok(trip_points(entry({"sensor_trip_pct": 1.0}, **legacy)) == (1.0, 1.0),
+       "X2 a trip point saved in the options replaces them")
+    ok(trip_points(entry(sensor_trip_pct=25.0)) == (25.0, 25.0) and trip_points(entry()) == (40.0, 40.0),
+       "X3 a new entry uses its trip point, or the default")
+
+    entries = [entry(unique_id="switch.a", **legacy), entry(unique_id="switch.b")]
+    updates = []
+
+    class Entries:
+        @staticmethod
+        def async_entry_for_domain_unique_id(domain, unique_id):
+            return next((e for e in entries if e.unique_id == unique_id), None)
+
+        @staticmethod
+        def async_update_entry(e, **changes):
+            updates.append(changes)
+            vars(e).update(changes)
+
+    class Flow(GarageOptionsFlow):
+        config_entry = entries[0]
+        hass = types.SimpleNamespace(config_entries=Entries)
+
+    form = await Flow().async_step_init()
+    shown = {str(k): k.default() for k in form["data_schema"].schema if k.default is not vol.UNDEFINED}
+    ok(shown["sensor_trip_pct"] == 35.0, "X4 the form shows the flip point in use")
+    new = {**shown, "button_switch": "switch.b"}
+    form = await Flow().async_step_init(new)
+    ok(form["type"] == "form" and form["errors"] == {"base": "already_configured"} and not updates,
+       "X5 another door's relay is refused")
+    new["button_switch"] = "switch.c"
+    done = await Flow().async_step_init(new)
+    ok(done["type"] == "create_entry" and done["data"] == new
+       and updates == [{"unique_id": "switch.c", "options": new}],
+       "X6 a free relay is taken, and the old one is free again (one update, one reload)")
+    ok((await Flow().async_step_init({**new, "travel_time": 13.0}))["type"] == "create_entry",
+       "X7 saving with the same relay still works")
 
     print("ALL SCENARIOS PASS")
 

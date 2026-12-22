@@ -596,6 +596,24 @@ async def main():
     clock.t += 12.6
     fire_timers()
 
+    # T) a press after a completed close ends the watch for a late reversal
+    s = settled("on")
+    press(s)
+    clock.t += 11
+    tilt(s, "off")
+    clock.t += 1.6
+    fire_timers()
+    ok(s.is_closed, "T1 closed")
+    before = count(EVENT_REVERSAL)
+    press(s)  # opened on purpose
+    clock.t += 2
+    press(s)  # stopped below the sensor
+    clock.t += 3
+    tilt(s, "on")  # opened from the wall, 5 s after the close completed
+    ok(count(EVENT_REVERSAL) == before and s.motion == DIR_UP, "T2 no obstruction reported")
+    clock.t += 12.6
+    fire_timers()
+
     print("ALL SCENARIOS PASS")
 
 

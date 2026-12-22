@@ -402,6 +402,7 @@ class GarageDoor:
             gap = now - self._last_press_mono
             self.press_gap = round(gap, 1)
         self._last_press_mono = now
+        self._down_complete_mono = None  # a press explains a reopening
 
         if self.motion is not None:
             # Press during travel stops the door somewhere unknown.

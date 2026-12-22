@@ -158,7 +158,8 @@ a sensor reading — three observations over the full motion window:
    `garage_reversal` fires and the earlier "confident closed" is revised,
    instead of being misread as someone opening the door. (Keyed to
    completion time, not to the closed-spell length — the spell includes
-   descent time below the sensor threshold, which varies with geometry.)
+   descent time below the sensor threshold, which varies with geometry.) A
+   relay press ends the watch: what reopens after it is not the obstruction.
 3. **The window ran to completion** with the sensor on the closed side.
 
 Known corner: a human wall-press reopening the door within ~5s of a

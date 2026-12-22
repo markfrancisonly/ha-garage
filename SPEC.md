@@ -353,13 +353,16 @@ second press would stop it. `stop_cover` and `garage.press` are exempt from both
 | Entity | Type | Content |
 |---|---|---|
 | `cover.<name>` | cover, device_class `garage` | `opening`/`closing` timer-accurate for the full travel — no template minute-tick lag; else `open`/`closed` from tilt. Attributes: `sensor_available`, `relay_available`, `ambiguous`, `last_operation`, `predicted_press_direction`, `last_press_gap`, `stopped_mid_travel`, `door_position` (closed/mid/open), `position_min`, `position_max`, `position_estimate` (linear model), `model_residual` |
-| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start, like the other entities (below) |
+| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start |
 | `binary_sensor.<name>_traveling` | binary_sensor | on while `motion` is active |
 | `sensor.<name>_press_gap` | sensor, s | seconds between the last two presses (<13 = collision) |
 | `sensor.<name>_last_closed_spell` | sensor, s | seconds closed before last reopen (≤5 = obstruction flicker) |
 
-The entities are `unavailable` only until the tilt sensor's first reading
-after a start. From then on the last reading is held while the sensor or the
+Until the tilt sensor's first reading after a start the cover is `unknown` and
+the other entities are `unavailable`. The cover is never unavailable: Home
+Assistant drops every command to an unavailable entity, and stop must always
+work (invariant 3). Before that reading `stop_cover` and `garage.press` press,
+`open_cover` and `close_cover` do nothing. From then on the last reading is held while the sensor or the
 relay entity is unavailable: a silent sensor is no news, not a door that
 vanished. The cover's `sensor_available` and `relay_available` attributes say
 which input is missing. A reading that differs when the sensor returns is

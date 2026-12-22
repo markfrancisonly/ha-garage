@@ -97,6 +97,9 @@ class GarageDoor:
         self._tilt_off_since: float | None = None
         self._interrupted_direction: str | None = None
         self._run_tilt_crossed: bool = True  # True = "mid" may NOT be claimed
+        # The run began before the sensor's first reading: its direction is only
+        # a guess from memory, until an edge shows it.
+        self._run_blind: bool = False
         self._down_complete_mono: float | None = None
         self._motion_from: float | None = None
         self._motion_started_mono: float | None = None
@@ -279,7 +282,7 @@ class GarageDoor:
         sensor proves negatives: ON = at least partially open (not closed),
         OFF = at least partially closed (not fully open).
         """
-        if self.motion is not None:
+        if self.motion is not None or self._tilt is None:
             return None
         if self.door_position == "closed" and not self.ambiguous:
             return (0.0, 0.0)
@@ -340,7 +343,7 @@ class GarageDoor:
 
     async def async_open(self) -> None:
         """cover.open_cover — sensor-pure, one press or none (invariant 6)."""
-        if self.motion is not None or self.tilt_on:
+        if self.motion is not None or self._tilt is not False:
             return
         await self._async_press("open_cover")
 
@@ -421,7 +424,9 @@ class GarageDoor:
         if self.motion is not None:
             # Press during travel stops the door somewhere unknown.
             self._model_freeze()
-            self._interrupted_direction = self.motion
+            self._interrupted_direction = None if self._run_blind else self.motion
+            if self._run_blind:
+                self.modeled_position = None
             self.motion = None
             self.ambiguous = True
             self.stopped_mid_travel = True
@@ -449,6 +454,7 @@ class GarageDoor:
             self.last_operation = direction
             self.stopped_mid_travel = False
             self._run_tilt_crossed = False
+            self._run_blind = self._tilt is None
             self.door_position = None
             self._model_run()
         # Every press arms the SAME observation window: it times out travel
@@ -472,6 +478,7 @@ class GarageDoor:
         # A reading that differs from the last one is an edge, whenever it
         # arrives - also when the sensor was silent in between.
         now = time.monotonic()
+        self._run_blind = False
         old = event.data["old_state"]
         if old is not None and old.state in (STATE_ON, STATE_OFF):
             self._observe("sensor_edge", rising, now)
@@ -573,13 +580,14 @@ class GarageDoor:
     def _settle(self, _now: Any) -> None:
         """The window expired quietly — judge what the run or stop meant."""
         self._window_unsub = None
-        if self._tilt is None:
-            # Not one reading since the start: no verdict. The first one fills
-            # in the position (_seed).
-            self.motion = None
-            self.ambiguous = True
+        if self.motion is not None and self._run_blind:
+            # It ran, but which way was only a guess: the sensor's reading, now
+            # or when the first one comes, says where it ended.
             self._model_freeze()
-            self.modeled_position = None
+            self.motion = self.last_operation = self.modeled_position = None
+            self.ambiguous = True
+            if self._tilt is not None:
+                self._seed(self._tilt)
             self._push()
             return
         tilt_on = self.tilt_on
@@ -634,7 +642,7 @@ class GarageDoor:
                 or (self._interrupted_direction == DIR_DOWN and tilt_on)
             ):
                 self.door_position = "mid"
-            else:
+            elif self._tilt is not None:
                 self.door_position = "open" if tilt_on else "closed"
             bounds = self.position_bounds
             if bounds is not None and self.modeled_position is not None:

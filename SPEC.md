@@ -312,8 +312,12 @@ state settles from the tilt sensor's first reading:
   falls back to the sensor and stays `ambiguous`.
 - `last_closed_spell` of the first reopening is unknown if the door was already
   closed at the start.
-- A run or stop observed before the first reading gets no verdict: `ambiguous`,
-  no `door_position`, no event at settle.
+- A run that began before the first reading has no known direction (memory only
+  predicts it) until an edge shows it. It settles `ambiguous`, at the end the
+  sensor reads now or first, and reports no reversal. A stop during it is never a
+  confirmed `mid`; `garage_stopped_mid_travel` and `garage_collision` still fire,
+  with `interrupted_direction` empty and `tilt` possibly `unknown`, so a person is
+  told and no policy mistakes it for an interrupted close.
 
 ## 5. Services
 

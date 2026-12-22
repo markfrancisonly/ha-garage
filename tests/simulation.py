@@ -728,19 +728,57 @@ async def main():
     ok(v.motion == DIR_DOWN, "W1 the press is seen")
     clock.t += 12.6
     fire_timers()
-    ok(v.door_position is None and v.ambiguous and v.motion is None, "W2 no sensor: no verdict")
+    ok(v.door_position is None and v.ambiguous and v.motion is None and v.position_bounds is None,
+       "W2 no sensor: no verdict")
     tilt(v, "on")
-    ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0),
-       "W3 its first reading decides, and the doubt stays")
+    ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0)
+       and v.last_operation == DIR_UP, "W3 its first reading decides, and the doubt stays")
     v = await restarted((DIR_UP, False, "open"), "unknown")
     press(v)
     clock.t += 2
     press(v)
     ok(events[-1][0] == EVENT_COLLISION and events[-1][1]["tilt"] == "unknown", "W4 events say the sensor is unknown")
+
+    def told():
+        """What the last stopped event says, and whether it may cause a corrective close."""
+        e = [e[1] for e in events if e[0] == EVENT_STOPPED_MID_TRAVEL][-1]
+        return e["position"], e["confirmed_mid"], e["interrupted_direction"] == "down" and e["tilt"] == "on"
+
     before = count(EVENT_STOPPED_MID_TRAVEL)
     clock.t += 12.6
     fire_timers()
-    ok(v.door_position is None and count(EVENT_STOPPED_MID_TRAVEL) == before, "W5 no position claimed for the stop")
+    ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (None, False, False),
+       "W5 the stop is reported, with no position and no direction")
+    tilt(v, "off")
+    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel, "W6 first reading later: still in doubt")
+    v = await restarted((DIR_UP, False, "open"), "unknown")
+    press(v)
+    clock.t += 2
+    press(v)
+    clock.t += 1
+    tilt(v, "on")  # the first reading comes while the stop is being watched
+    clock.t += 11.6
+    fire_timers()
+    ok(told() == ("open", False, False) and v.ambiguous,
+       "W7 no confirmed mid without a reading before the run, and nothing that asks for a press")
+    v = await restarted((DIR_UP, False, "open"), "unknown")
+    before = count(EVENT_REVERSAL)
+    press(v)  # taken for a close; in truth it was closed from the wall while HA was down
+    clock.t += 6
+    tilt(v, "on")
+    clock.t += 6.6
+    fire_timers()
+    ok(count(EVENT_REVERSAL) == before and v.door_position == "open" and v.last_operation == DIR_UP,
+       "W8 no obstruction reported for a run whose direction was never known")
+
+    # Y) commands before the first reading
+    v = await restarted((DIR_DOWN, False, "closed"), "unavailable")
+    before = len(presses)
+    await v.async_open()
+    await v.async_close()
+    ok(len(presses) == before, "Y1 open and close need a reading")
+    await v.async_stop()
+    ok(len(presses) == before + 1, "Y2 stop does not")
 
     # X) settings: what is saved in the options is what the door uses
     def entry(options=None, unique_id="switch.btn", **data):

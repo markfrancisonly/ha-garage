@@ -17,6 +17,7 @@ from .const import (
     CONF_TRAVEL_TIME,
     CONF_TRIP,
     DEFAULT_TRIP,
+    DOMAIN,
     PLATFORMS,
 )
 from .door import GarageDoor
@@ -42,11 +43,20 @@ def trip_points(entry: ConfigEntry) -> tuple[float, float]:
 
 async def async_setup_entry(hass: HomeAssistant, entry: GarageConfigEntry) -> bool:
     """Set up one garage door from a config entry."""
+    # The unique id is the relay in use. A relay changed in the options before
+    # they kept the two together left the old one in place.
+    relay = _opt(entry, CONF_BUTTON)
+    entries = hass.config_entries
+    if entry.unique_id != relay and not entries.async_entry_for_domain_unique_id(
+        DOMAIN, relay
+    ):
+        entries.async_update_entry(entry, unique_id=relay)
+
     door = GarageDoor(
         hass,
         entry.entry_id,
         entry.title,
-        _opt(entry, CONF_BUTTON),
+        relay,
         _opt(entry, CONF_TILT),
         _opt(entry, CONF_TRAVEL_TIME, 12.0),
         *trip_points(entry),

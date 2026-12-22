@@ -314,7 +314,9 @@ restart; the state settles from the tilt sensor. If nothing is restored,
   wall-button semantics, for scripts that want exactly that.
 
 A 1-second internal rate limit refuses presses closer together than the relay
-can physically cycle (returns without pressing, logs at debug).
+can physically cycle (returns without pressing, logs at debug). It counts from
+the moment a press is sent, not only from the relay edge that comes back, so two
+overlapping commands press once. `stop_cover` and `garage.press` are exempt.
 
 ## 6. Entities (one device per entry)
 

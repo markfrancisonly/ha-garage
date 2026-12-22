@@ -504,6 +504,39 @@ async def main():
     ok(len(presses) == before + 1 and b.is_open and b.travel_time == 12,
        "P5 a failing tuning stops nothing: the door runs on its configured timing")
 
+    # Q) commands that overlap: the relay is slow to answer, and its edge comes
+    # after the call returns
+    S["binary_sensor.tilt"] = "off"
+    q = dm.GarageDoor(hass, "e9", "Overlap", "switch.btn", "binary_sensor.tilt", 12)
+    await q.async_setup()
+    answer = asyncio.Event()
+    sent = Hass.services.async_call
+
+    async def slow_call(dom, svc, data, blocking=False):
+        presses.append((dom, svc))
+        await answer.wait()
+
+    Hass.services.async_call = staticmethod(slow_call)
+    before = len(presses)
+    first = asyncio.create_task(q.async_open())
+    await asyncio.sleep(0)
+    clock.t += 3  # longer than the rate limit, the relay has not answered yet
+    second = asyncio.create_task(q.async_open())
+    await asyncio.sleep(0)
+    ok(len(presses) == before + 1, "Q1 a second open while the first is being sent: one press")
+    stop = asyncio.create_task(q.async_stop())
+    await asyncio.sleep(0)
+    ok(len(presses) == before + 2, "Q2 stop still presses")
+    answer.set()
+    await asyncio.gather(first, second, stop)
+    Hass.services.async_call = staticmethod(sent)
+    clock.t += 0.2
+    await q.async_open()
+    ok(len(presses) == before + 2, "Q3 sent, but its edge not seen yet: no second press")
+    clock.t += 1
+    await q.async_open()
+    ok(len(presses) == before + 3, "Q4 a later command presses again")
+
     print("ALL SCENARIOS PASS")
 
 

@@ -92,6 +92,8 @@ class GarageDoor:
         self.cover_entity_id: str | None = None  # set by the cover entity
 
         self._last_press_mono: float | None = None
+        self._sending: int = 0  # presses on their way to the relay
+        self._last_sent_mono: float | None = None
         self._tilt_off_since: float | None = None
         self._interrupted_direction: str | None = None
         self._run_tilt_crossed: bool = True  # True = "mid" may NOT be claimed
@@ -352,20 +354,29 @@ class GarageDoor:
                 "%s: press (%s) not sent, the relay is unavailable", self.name, source
             )
             return
-        if (
-            not force
-            and self._last_press_mono is not None
-            and now - self._last_press_mono < MIN_PRESS_INTERVAL
+        # A press counts from the moment it is sent: its edge comes back later,
+        # and a second command in between would press again.
+        if not force and (
+            self._sending
+            or any(
+                last is not None and now - last < MIN_PRESS_INTERVAL
+                for last in (self._last_sent_mono, self._last_press_mono)
+            )
         ):
             _LOGGER.debug("%s: press (%s) refused, relay just cycled", self.name, source)
             return
         _LOGGER.debug("%s: pressing relay (%s)", self.name, source)
-        await self.hass.services.async_call(
-            "switch",
-            "turn_on",
-            {"entity_id": self.button_entity_id},
-            blocking=True,
-        )
+        self._sending += 1
+        try:
+            await self.hass.services.async_call(
+                "switch",
+                "turn_on",
+                {"entity_id": self.button_entity_id},
+                blocking=True,
+            )
+        finally:
+            self._sending -= 1
+            self._last_sent_mono = time.monotonic()
 
     # --------------------------------------------------------------- observers
 

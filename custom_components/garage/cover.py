@@ -77,7 +77,10 @@ class GarageCover(CoverEntity, RestoreEntity):
                 kept.get("door_position"),
                 kept.get("open_times"),
                 kept.get("close_times"),
+                kept.get("stopped"),
                 kept.get("stopped_at"),
+                kept.get("motion"),
+                kept.get("window_ends"),
             )
         elif last is not None:  # stored before the door kept its own memory
             self._door.restore(
@@ -119,9 +122,9 @@ class GarageCover(CoverEntity, RestoreEntity):
     def is_closed(self) -> bool | None:
         if self._door.motion is not None:
             return False
-        if self._door.stopped_open:
-            # The door is demonstrably not closed even when the binary sensor
-            # reads closed (its blind zone).
+        if self._door.door_position == "mid":
+            # Confirmed mid-travel: the door is demonstrably not closed even
+            # when the binary sensor reads closed (its blind zone).
             return False
         return not self._door.tilt_on
 
@@ -161,7 +164,7 @@ class GarageCover(CoverEntity, RestoreEntity):
         (SPEC invariant 6) and dead-tap on a stuck door. Wall-button truth
         instead: moving -> stop, sensor closed-side -> open, else -> close.
         """
-        if self._door.may_be_moving:
+        if self._door.motion is not None:
             await self._door.async_stop()
         elif self._door.tilt_on:
             await self._door.async_close()

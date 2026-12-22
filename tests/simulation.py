@@ -33,7 +33,7 @@ from garage.const import (  # noqa: E402
 
 # ---- harness ----------------------------------------------------------
 clock = types.SimpleNamespace(t=1000.0)
-dm.time = types.SimpleNamespace(monotonic=lambda: clock.t)
+dm.time = types.SimpleNamespace(monotonic=lambda: clock.t, time=lambda: clock.t)
 timers = []
 
 
@@ -779,99 +779,76 @@ async def main():
     v = await rebooted(await rebooted(s, "unknown"), "on")
     ok(v.stopped_mid_travel and v.last_operation == DIR_UP, "V13 a second restart before any reading loses nothing")
 
-    # W) presses before the sensor's first reading: nobody can tell which way the
-    # door goes, so no motion is claimed until an edge shows it
-    v = await restarted((DIR_UP, False, "open"), "unavailable")
+    # W) presses before the sensor's first reading: memory says which way, the
+    # sensor corrects it
+    v = await restarted((DIR_DOWN, False, "closed"), "unavailable")
     before = len(events)
     press(v)
-    ok(v.motion is None and v.ambiguous and v.door_position is None and v.position_bounds is None,
-       "W1 no motion and no position claimed")
+    ok(v.motion == DIR_UP and v.position_bounds is None, "W1 the run goes by memory")
     clock.t += 12.6
     fire_timers()
-    ok(v.motion is None and len(events) == before, "W2 and nothing reported")
+    ok(v.motion is None and v.door_position is None and v.ambiguous and len(events) == before,
+       "W2 not one reading in the whole run: no verdict")
+    tilt(v, "off")
+    ok(v.door_position == "closed" and v.last_operation == DIR_DOWN and v.ambiguous, "W3 the first reading places it")
+
+    v = await restarted((DIR_UP, False, "open"), "unavailable")
+    press(v)  # another script closes it
+    clock.t += 1
     tilt(v, "on")
-    ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0)
-       and v.last_operation is None, "W3 the first reading places it, and the doubt stays")
-
-    def told():
-        """What the last stopped event says, and whether it may cause a corrective close."""
-        e = [e[1] for e in events if e[0] == EVENT_STOPPED_MID_TRAVEL][-1]
-        return e["position"], e["confirmed_mid"], e["interrupted_direction"] == "down" and e["tilt"] == "on"
-
-    v = await restarted((DIR_UP, False, "open"), "unknown")
-    before = count(EVENT_STOPPED_MID_TRAVEL)
+    clock.t += 10.4
+    tilt(v, "off")
+    clock.t += 1.2
+    fire_timers()
+    ok(v.is_closed and v.motion is None and v.tuning.close_times == [], "W4 the run ends counted from its press, and is not timed")
+    clock.t += 7
+    n = len(presses)
     press(v)
     clock.t += 2
-    press(v)
-    clock.t += 12.6
-    fire_timers()
-    ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (None, False, False)
-       and events[-1][1]["tilt"] == "unknown", "W4 a second press is reported as a stop, with no position and no direction")
-    tilt(v, "off")
-    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel and v.confirmed_open,
-       "W5 first reading later: still in doubt, and the contact does not call it closed")
-    for reading, position in (("on", "open"), ("off", "closed")):
-        v = await restarted((DIR_UP, False, "open"), "unknown")
-        before = count(EVENT_STOPPED_MID_TRAVEL)
-        press(v)
-        clock.t += 1
-        tilt(v, reading)  # the first reading comes during the run
-        clock.t += 1
-        press(v)
-        ok(v.motion is None and v.stopped_mid_travel, f"W6 stopped after a first reading {reading}")
-        clock.t += 12.6
-        fire_timers()
-        ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (position, False, False)
-           and v.door_position == position and v.ambiguous and v.confirmed_open, "W7 reported, not a confirmed mid, nothing that asks for a press")
-    v = await restarted((DIR_UP, False, "open"), "unknown")
-    before = count(EVENT_REVERSAL)
-    press(v)  # in truth it was closed from the wall while HA was down: this opens it
-    clock.t += 1
-    tilt(v, "off")
-    n = len(presses)
     await v.async_open()
-    ok(len(presses) == n and v.motion is None, "W8 it may be moving: an open is refused")
-    clock.t += 3
-    tilt(v, "on")
-    ok(v.motion == DIR_UP and count(EVENT_REVERSAL) == before, "W9 the first edge shows the direction: opening, no obstruction")
+    ok(v.motion == DIR_UP and len(presses) == n, "W5 so a press after it opens, and an open command adds none")
     clock.t += 12.6
     fire_timers()
-    ok(v.is_open and not v.ambiguous, "W10 settled open")
-    v = await restarted((DIR_UP, False, "open"), "unknown")
-    press(v)
-    clock.t += 1
-    tilt(v, "on")
-    clock.t += 11.6
-    fire_timers()
-    n = len(presses)
-    await v.async_close()
-    ok(v.door_position == "open" and len(presses) == n + 1, "W11 one run later commands work again")
 
-    # stopped by a press nobody could follow: the opener's next direction is unknown
     v = await restarted((DIR_DOWN, False, "closed"), "unknown")
     press(v)
-    clock.t += 1
-    tilt(v, "off")
-    clock.t += 1
-    press(v)  # stopped low
+    clock.t += 2
+    press(v)  # stopped low, not one reading yet
     clock.t += 12.6
     fire_timers()
-    ok(v.last_operation is None and v.predicted_press_direction is None, "W12 no direction is predicted after it")
-    kept = await rebooted(v, "off")
-    ok(kept.last_operation is None and kept.stopped_mid_travel and kept.confirmed_open, "W13 ... nor after a restart")
+    for tilt_state, stopped in (("off", True), ("on", False)):
+        k = await rebooted(await rebooted(v, "unknown"), "unknown")
+        tilt(k, tilt_state)
+        ok(k.stopped_mid_travel == stopped and k.last_operation == DIR_UP and k.confirmed_open,
+           f"W6 a stop before any reading outlives restarts (first reading {tilt_state})")
+
+    # Z) Home Assistant comes back while the door is still in the same run
+    s = settled("on")
+    press(s)
+    clock.t += 2
+    v = await rebooted(s, "on")
+    ok(v.motion == DIR_DOWN and v.position_estimate is not None and 80 < v.position_estimate < 90, "Z1 the run goes on")
     n = len(presses)
-    await v.async_open()
-    press(v)  # in truth it goes down
-    ok(len(presses) == n + 1 and v.motion is None, "W14 so the next press shows no motion, opening least of all")
-    ok(v.may_be_moving, "W15 ... but it may be moving: a tap must stop it")
-    clock.t += 12.6
+    await v.async_close()
+    ok(len(presses) == n, "Z2 a close does not press a moving door")
+    ok(round(timers[-1]["delay"], 1) == round(v.travel_time + 0.5 - 2, 1), "Z3 it ends when it would have")
+    clock.t += 6
+    tilt(v, "off")
+    clock.t += 4.6
     fire_timers()
-    ok(v.door_position == "closed" and v.last_operation is None and not v.confirmed_open and not v.may_be_moving,
-       "W16 one whole run later the sensor places it, the direction stays unknown")
-    press(v)
-    clock.t += 4
-    tilt(v, "on")
-    ok(v.motion == DIR_UP and v.last_operation == DIR_UP, "W17 ... until an edge shows it")
+    ok(v.is_closed and v.door_position == "closed" and v.tuning.close_times == s.tuning.close_times,
+       "Z4 settled closed, not timed")
+    s = settled("on")
+    press(s)
+    clock.t += 60
+    v = await rebooted(s, "off")
+    ok(v.motion is None and v.is_closed and v.last_operation == DIR_DOWN, "Z5 back after the run: at rest, placed by the sensor")
+    v = await rebooted(s, "on")
+    ok(v.motion is None and v.last_operation == DIR_UP, "Z6 ... also when it is open again")
+    clock.t -= 120  # the clock was set back while Home Assistant was down
+    v = await rebooted(s, "on")
+    ok(v.motion is None, "Z7 an end further ahead than one run is not believed")
+    clock.t += 120
 
     s = settled("off")
     press(s)

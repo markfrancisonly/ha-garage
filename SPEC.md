@@ -300,13 +300,15 @@ never short).
 
 ### Restart
 
-`last_operation`, `ambiguous`, a confirmed `mid`, and a stop (a press during
-travel, with the sensor's reading there) are restored. `motion` never survives a
-restart; the state settles from the tilt sensor's first reading:
+`last_operation`, `ambiguous`, a confirmed `mid`, a stop (a press during travel,
+with the sensor's reading there) and a run still inside its window are restored.
+The rest settles from the tilt sensor's first reading:
 
-- Not stopped partway: `last_operation` is taken from tilt (`on` → `up`, `off` →
-  `down`). If that differs from what was restored, the door was moved while Home
-  Assistant was down.
+- Back before the window of the run ends (a reload, a quick restart): the run
+  goes on and ends when it would have. It is not timed.
+- Back later, not stopped partway: `last_operation` is taken from tilt (`on` →
+  `up`, `off` → `down`). If that differs from what was restored, the door was
+  moved while Home Assistant was down.
 - Stopped partway, sensor unchanged: everything restored holds.
 - Stopped partway, sensor changed: the door has moved past it since. It is no
   longer stopped or `mid`; the position falls back to the sensor and stays
@@ -315,17 +317,12 @@ restart; the state settles from the tilt sensor's first reading:
   `ambiguous` (invariant 6).
 - `last_closed_spell` of the first reopening is unknown if the door was already
   closed at the start.
-- **A press before the first reading** claims no motion: memory may be wrong
-  about which way the door goes, and policies act on `opening`. The position is
-  `ambiguous` and placed by the sensor's reading; `last_operation` and
-  `predicted_press_direction` are unknown until an edge shows the direction,
-  which is adopted like a wall press. While the direction is unknown every press
-  claims no motion. For one window after such a press `open_cover` and
-  `close_cover` are refused, since the door may be moving, and `toggle` stops it.
-  A second press in that window is a stop: `garage_stopped_mid_travel` fires with
-  an empty `interrupted_direction`, never a confirmed `mid`, so a person is told
-  and no policy takes it for an interrupted close. The door then counts as not
-  closed (cover `open`, contact on) whatever the sensor reads, until it moves.
+- **A press before the first reading** is taken like any other, with the
+  direction from memory. It is not timed, and if not one reading arrives during
+  the run there is no verdict: the first reading places the door.
+- A door left partway by presses nobody saw (the wall button while Home Assistant
+  was down) looks like one at the end its sensor shows. The next press may then
+  go the other way than predicted; the first edge corrects it.
 
 ## 5. Services
 
@@ -344,8 +341,7 @@ restart; the state settles from the tilt sensor's first reading:
 - **`cover.stop_cover`** — unconditional immediate press (invariant 3).
 - **`cover.toggle`** — entity override, dispatching on **raw sensor +
   motion** (NOT on `is_closed`, which carries the display-only mid
-  override): moving, or possibly moving unseen (§4 Restart) → stop; sensor off →
-  open; sensor on → close. A tap
+  override): moving → stop; sensor off → open; sensor on → close. A tap
   always acts, exactly like the wall button. This is what dashboards and
   watch scripts call.
 - **`garage.press`** (entity service on the cover) — explicit raw press,
@@ -363,7 +359,7 @@ second press would stop it. Each edge answers one press. `stop_cover` and
 | Entity | Type | Content |
 |---|---|---|
 | `cover.<name>` | cover, device_class `garage` | `opening`/`closing` timer-accurate for the full travel — no template minute-tick lag; else `open`/`closed` from tilt. Attributes: `sensor_available`, `relay_available`, `ambiguous`, `last_operation`, `predicted_press_direction`, `last_press_gap`, `stopped_mid_travel`, `door_position` (closed/mid/open), `position_min`, `position_max`, `position_estimate` (linear model), `model_residual` |
-| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and while stopped short of closed (a confirmed `mid`, or a stop in an unseen run); an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start |
+| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start |
 | `binary_sensor.<name>_traveling` | binary_sensor | on while `motion` is active |
 | `sensor.<name>_press_gap` | sensor, s | seconds between the last two presses (<13 = collision) |
 | `sensor.<name>_last_closed_spell` | sensor, s | seconds closed before last reopen (≤5 = obstruction flicker) |

@@ -537,6 +537,19 @@ async def main():
     await q.async_open()
     ok(len(presses) == before + 3, "Q4 a later command presses again")
 
+    # R) what a close may say about the travel time
+    def tuned(configured, closes, opens=()):
+        r = dm.GarageDoor(hass, "e10", "Tune", "switch.btn", "binary_sensor.tilt", configured)
+        r.restore(None, None, None, list(opens), list(closes))
+        return r
+
+    r = tuned(12, [7.2] * 20)
+    ok(r.travel_time == 12 and r.threshold_off == 40.0,
+       "R1 a sensor that drops partway cannot shorten the travel, only place its own flip point")
+    ok(tuned(5, [3.0] * 20).travel_time == 5, "R2 ... on a fast door too")
+    ok(tuned(12, [9.7] * 5).travel_time == 11.2, "R3 one that drops near the floor still shortens it")
+    ok(tuned(50, [54.0] * 5).travel_time == 53.1, "R4 a door slower than 40 s is tuned like any other")
+
     print("ALL SCENARIOS PASS")
 
 

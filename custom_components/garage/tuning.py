@@ -17,6 +17,9 @@ Built to make the door steadier, never touchier:
   the single slowest (one freak timing changes nothing), plus TRAVEL_TAIL. A
   travel time that is too long only confirms "closed" a little later; one
   that is too short reads a good close as a reversal.
+- A close proves the travel is at least that long, never that it is shorter: a
+  tilt sensor can drop halfway down. Closes shorten the travel time only when
+  the sensor drops near the floor (NEAR_FLOOR of the configured travel).
 - It is steady during a run. Answers change only when the door reports it has
   settled, or on restore, never while it is moving.
 """
@@ -26,16 +29,17 @@ from __future__ import annotations
 from statistics import median
 from typing import Any
 
-from .const import DIR_UP
+from .const import DIR_UP, MAX_TRAVEL_TIME
 
 KEEP = 20  # timings kept per direction
 MIN_SAMPLES = 5
 PRIOR_WEIGHT = 3.0
 MIN_SECONDS = 1.0  # a plausible press-to-edge time lies between these
-MAX_SECONDS = 40.0
-# The sensor drops near the end of a close; the travel is taken as this much
-# longer than the slowest trusted close, so the window has room to spare.
+MAX_SECONDS = MAX_TRAVEL_TIME
+# The travel is taken as this much longer than the slowest trusted close, so
+# the window has room to spare.
 TRAVEL_TAIL = 1.0
+NEAR_FLOOR = 0.75
 
 
 def _times(values: Any) -> list[float]:
@@ -109,12 +113,16 @@ class Tuning:
         travel = self.configured_travel_time
         if self._tuned(self.close_times):
             n = len(self.close_times)
-            evidence = sorted(self.close_times)[-2] + TRAVEL_TAIL
-            travel = round(
-                (PRIOR_WEIGHT * self.configured_travel_time + n * evidence)
-                / (PRIOR_WEIGHT + n),
-                1,
-            )
+            slowest = sorted(self.close_times)[-2]
+            if slowest >= NEAR_FLOOR * self.configured_travel_time:
+                travel = round(
+                    (
+                        PRIOR_WEIGHT * self.configured_travel_time
+                        + n * (slowest + TRAVEL_TAIL)
+                    )
+                    / (PRIOR_WEIGHT + n),
+                    1,
+                )
         self.travel_time = travel
         self.threshold_on = (
             round(min(99.0, 100.0 * median(self.open_times) / travel), 1)

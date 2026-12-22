@@ -245,6 +245,10 @@ are kept across restarts.
   single slowest (one freak timing changes nothing), plus 1 s. Too long only
   confirms "closed" a little later; too short reads a good close as a
   reversal.
+- **A partway sensor does not shorten it.** A close proves the travel is at
+  least that long, not that it is no longer: a tilt sensor can drop halfway
+  down. If the slowest trusted close is under 75 % of the configured travel,
+  the configured travel stands.
 - **Steady during a run.** Answers change only when the door has settled, or
   on restore.
 - The sensor flip points follow from the medians once there are 5 timings:

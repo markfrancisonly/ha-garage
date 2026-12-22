@@ -351,7 +351,8 @@ A 1-second internal rate limit refuses presses closer together than the relay
 can physically cycle (returns without pressing, logs at debug). After a press is
 sent, `open_cover` and `close_cover` are refused with a warning until the relay's
 edge comes back, for at most one window: the door may already be moving, and a
-second press would stop it. Each edge answers one press. `stop_cover` and
+second press would stop it. Each edge answers one press, or all of them if they
+were sent closer together than the relay can cycle. `stop_cover` and
 `garage.press` are exempt from both.
 
 ## 6. Entities (one device per entry)

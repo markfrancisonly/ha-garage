@@ -822,6 +822,23 @@ async def main():
         ok(k.stopped_mid_travel == stopped and k.last_operation == DIR_UP and k.confirmed_open,
            f"W6 a stop before any reading outlives restarts (first reading {tilt_state})")
 
+    # two stops closer together than the relay can cycle make one contact
+    for answered_first in (True, False):
+        v = settled("on")
+        press(v)
+        clock.t += 3
+        await v.async_stop()
+        if answered_first:
+            press(v)
+        clock.t += 0.2
+        await v.async_stop()
+        if not answered_first:
+            press(v)
+        clock.t += 2
+        n = len(presses)
+        await v.async_close()
+        ok(len(presses) == n + 1, f"W7 a double tap on stop does not hold up the next close (relay answers {'before' if answered_first else 'after'} the second)")
+
     # Z) Home Assistant comes back while the door is still in the same run
     s = settled("on")
     press(s)
@@ -838,16 +855,25 @@ async def main():
     fire_timers()
     ok(v.is_closed and v.door_position == "closed" and v.tuning.close_times == s.tuning.close_times,
        "Z4 settled closed, not timed")
+    s = settled("off")
+    press(s)
+    clock.t += 1
+    v = await rebooted(s, "off")
+    clock.t += 1
+    press(v)
+    clock.t += 12.6
+    fire_timers()
+    ok(v.door_position == "mid" and v.confirmed_open, "Z5 stopped low after it: a confirmed mid, contact on")
     s = settled("on")
     press(s)
     clock.t += 60
     v = await rebooted(s, "off")
-    ok(v.motion is None and v.is_closed and v.last_operation == DIR_DOWN, "Z5 back after the run: at rest, placed by the sensor")
+    ok(v.motion is None and v.is_closed and v.last_operation == DIR_DOWN, "Z6 back after the run: at rest, placed by the sensor")
     v = await rebooted(s, "on")
-    ok(v.motion is None and v.last_operation == DIR_UP, "Z6 ... also when it is open again")
+    ok(v.motion is None and v.last_operation == DIR_UP, "Z7 ... also when it is open again")
     clock.t -= 120  # the clock was set back while Home Assistant was down
     v = await rebooted(s, "on")
-    ok(v.motion is None, "Z7 an end further ahead than one run is not believed")
+    ok(v.motion is None, "Z8 an end further ahead than one run is not believed")
     clock.t += 120
 
     s = settled("off")

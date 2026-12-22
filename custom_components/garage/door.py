@@ -184,6 +184,7 @@ class GarageDoor:
             self.motion = self.last_operation = motion
             self._observe("run_untimed")
             to_go = min(100.0, 100.0 * left / self.travel_time)
+            self._run_tilt_crossed = False
             self._model_run(start=to_go if motion == DIR_DOWN else 100.0 - to_go)
             self._arm_window(left)
             return
@@ -409,7 +410,11 @@ class GarageDoor:
                 return
         _LOGGER.debug("%s: pressing relay (%s)", self.name, source)
         self._unanswered = [t for t in self._unanswered if self._within_run(t, now)]
-        self._unanswered.append(now)
+        if (
+            self._last_press_mono is None
+            or now - self._last_press_mono >= MIN_PRESS_INTERVAL
+        ):  # else the relay is still on from the last press: no new edge
+            self._unanswered.append(now)
         await self.hass.services.async_call(
             "switch",
             "turn_on",
@@ -446,7 +451,9 @@ class GarageDoor:
             self.press_gap = round(gap, 1)
         self._last_press_mono = now
         if self._unanswered:
-            self._unanswered.pop(0)  # the relay answered
+            # The relay answered, once for presses closer than it can cycle.
+            sent = self._unanswered[0] + MIN_PRESS_INTERVAL
+            self._unanswered = [t for t in self._unanswered if t >= sent]
         self._stopped_at = None
         self._down_complete_mono = None  # a press explains a reopening
 

@@ -27,6 +27,7 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_BUTTON,
     CONF_SELF_TUNING,
+    CONF_THRESHOLD_ON,
     CONF_TILT,
     CONF_TRAVEL_TIME,
     CONF_TRIP,
@@ -137,7 +138,7 @@ class GarageOptionsFlow(OptionsFlow):
             CONF_BUTTON: opt(CONF_BUTTON),
             CONF_TILT: opt(CONF_TILT),
             CONF_TRAVEL_TIME: opt(CONF_TRAVEL_TIME, DEFAULT_TRAVEL_TIME),
-            CONF_TRIP: opt(CONF_TRIP, DEFAULT_TRIP),
+            CONF_TRIP: opt(CONF_TRIP, opt(CONF_THRESHOLD_ON, DEFAULT_TRIP)),
             CONF_SELF_TUNING: opt(CONF_SELF_TUNING, True),
         }
         return self.async_show_form(

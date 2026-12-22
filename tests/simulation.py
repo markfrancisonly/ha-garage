@@ -537,9 +537,32 @@ async def main():
     clock.t += 0.2
     await q.async_open()
     ok(len(presses) == before + 2, "Q3 sent, but its edge not seen yet: no second press")
-    clock.t += 1
+    clock.t += 1.1
     await q.async_open()
-    ok(len(presses) == before + 3, "Q4 a later command presses again")
+    ok(len(presses) == before + 2, "Q4 ... nor after the rate limit: the door may be moving")
+    clock.t += 10
+    await q.async_open()
+    ok(len(presses) == before + 3, "Q5 a relay that never answers does not block commands for good")
+
+    S["binary_sensor.tilt"] = "on"
+    q = dm.GarageDoor(hass, "e9", "Hanging", "switch.btn", "binary_sensor.tilt", 12)
+    await q.async_setup()
+    answer.clear()
+    Hass.services.async_call = staticmethod(slow_call)
+    first = asyncio.create_task(q.async_close())
+    await asyncio.sleep(0)
+    press(q)  # the relay clicked, only its call has not returned
+    clock.t += 2
+    press(q)  # stopped
+    clock.t += 12
+    answer.set()
+    await first
+    Hass.services.async_call = staticmethod(sent)
+    clock.t += 0.6
+    fire_timers()
+    before = len(presses)
+    await q.async_close()
+    ok(len(presses) == before + 1, "Q6 a call that returns late does not hold up a later close")
 
     # R) what a close may say about the travel time
     def tuned(configured, closes, opens=()):

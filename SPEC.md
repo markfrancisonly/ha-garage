@@ -337,9 +337,10 @@ state settles from the tilt sensor's first reading:
   wall-button semantics, for scripts that want exactly that.
 
 A 1-second internal rate limit refuses presses closer together than the relay
-can physically cycle (returns without pressing, logs at debug). It counts from
-the moment a press is sent, not only from the relay edge that comes back, so two
-overlapping commands press once. `stop_cover` and `garage.press` are exempt.
+can physically cycle (returns without pressing, logs at debug). After a press is
+sent, `open_cover` and `close_cover` are refused with a warning until the relay's
+edge comes back, for at most 10 seconds: the door may already be moving, and a
+second press would stop it. `stop_cover` and `garage.press` are exempt from both.
 
 ## 6. Entities (one device per entry)
 

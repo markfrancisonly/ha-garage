@@ -410,7 +410,7 @@ class GarageDoor:
             self.motion = None
             self.ambiguous = True
             self.stopped_mid_travel = True
-            self._observe("run_interrupted")
+            self._observe("run_untimed")
             if gap is not None and gap < self.travel_time + 1:
                 self._fire(
                     EVENT_COLLISION,
@@ -426,7 +426,10 @@ class GarageDoor:
         else:
             # Idle press starts travel: reverse of the last operation.
             direction = self.predicted_press_direction
-            self._observe("run_started", now, direction)
+            if not self.ambiguous and self.tilt_on == (direction == DIR_DOWN):
+                self._observe("run_started", now, direction)
+            else:  # not a whole run, or no sensor edge ahead of it
+                self._observe("run_untimed")
             self.motion = direction
             self.last_operation = direction
             self.stopped_mid_travel = False
@@ -454,7 +457,11 @@ class GarageDoor:
         # A reading that differs from the last one is an edge, whenever it
         # arrives - also when the sensor was silent in between.
         now = time.monotonic()
-        self._observe("sensor_edge", rising, now)
+        old = event.data["old_state"]
+        if old is not None and old.state in (STATE_ON, STATE_OFF):
+            self._observe("sensor_edge", rising, now)
+        else:  # it flipped while silent: nobody knows when
+            self._observe("run_untimed")
 
         if rising and self._tilt_off_since is not None:
             self.last_closed_spell = round(now - self._tilt_off_since, 1)

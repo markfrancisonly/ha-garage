@@ -40,6 +40,9 @@ MAX_SECONDS = MAX_TRAVEL_TIME
 # the window has room to spare.
 TRAVEL_TAIL = 1.0
 NEAR_FLOOR = 0.75
+# An edge later than this many configured travels after the press belongs to
+# some other movement (a wall button), not to that press.
+LONGEST_RUN = 1.5
 
 
 def _times(values: Any) -> list[float]:
@@ -81,8 +84,8 @@ class Tuning:
         """An idle press started a run."""
         self._started = (now, direction)
 
-    def run_interrupted(self) -> None:
-        """A press landed during travel: this run times nothing."""
+    def run_untimed(self) -> None:
+        """This run says nothing about timing: stopped, partial, or not seen."""
         self._started = None
 
     def sensor_edge(self, rising: bool, now: float) -> None:
@@ -92,7 +95,8 @@ class Tuning:
             return
         began, direction = started
         elapsed = round(now - began, 1)
-        if (direction == DIR_UP) != rising or not MIN_SECONDS <= elapsed <= MAX_SECONDS:
+        longest = min(MAX_SECONDS, LONGEST_RUN * self.configured_travel_time)
+        if (direction == DIR_UP) != rising or not MIN_SECONDS <= elapsed <= longest:
             return
         times = self.open_times if rising else self.close_times
         times.append(elapsed)

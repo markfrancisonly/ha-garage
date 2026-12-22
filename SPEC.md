@@ -222,7 +222,7 @@ never an actuation input** (invariant 6).
 ### Self-tuning (optional, `tuning.py`)
 
 The door runs on its configured travel time and sensor flip points. Tuning is
-a separate module the door only reports to (run started, run interrupted,
+a separate module the door only reports to (run started, run untimed,
 sensor edge, run settled) and looks values up from. It never presses, decides
 or holds door state; a failure in it is logged and the door carries on with
 its configured values. The `self_tuning` option (default on) switches the
@@ -231,8 +231,10 @@ evidence can be read first.
 
 An idle press starts a stopwatch; the matching sensor edge stops it (rising
 for an opening, falling for a close), also when that edge arrives after the
-window closed. A press during travel cancels it. The last 20 timings each way
-are kept across restarts.
+window closed, up to 1.5 configured travels after the press. Only whole runs
+count: a press during travel cancels the stopwatch, a run that starts from an
+ambiguous position never starts it, and an edge found when a silent sensor
+returns is not timed. The last 20 timings each way are kept across restarts.
 
 - **Minimum evidence.** Nothing is tuned on fewer than 5 timings in that
   direction.

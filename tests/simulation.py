@@ -550,6 +550,52 @@ async def main():
     ok(tuned(12, [9.7] * 5).travel_time == 11.2, "R3 one that drops near the floor still shortens it")
     ok(tuned(50, [54.0] * 5).travel_time == 53.1, "R4 a door slower than 40 s is tuned like any other")
 
+    # S) only whole runs, seen by a live sensor, are timed
+    def settled(tilt_state, travel=12):
+        S["binary_sensor.tilt"] = tilt_state
+        s = dm.GarageDoor(hass, "e11", "Clean", "switch.btn", "binary_sensor.tilt", travel)
+        s._tilt = tilt_state == "on"
+        s._seed(s._tilt)
+        return s
+
+    s = settled("off")
+    press(s)
+    clock.t += 4
+    tilt(s, "on")
+    clock.t += 3
+    press(s)  # stopped above the sensor
+    clock.t += 12.6
+    fire_timers()
+    ok(s.tuning.open_times == [4.0] and s.ambiguous, "S1 a whole opening is timed, then stopped partway")
+    press(s)  # closes from there
+    clock.t += 6
+    tilt(s, "off")
+    clock.t += 7
+    fire_timers()
+    ok(s.is_closed and s.tuning.close_times == [], "S2 a close from partway up is not timed")
+
+    s = settled("on")
+    press(s)  # reverses before the sensor drops: no edge at all
+    clock.t += 12.6
+    fire_timers()
+    clock.t += 7
+    tilt(s, "off")  # a wall close, 19.6 s after that press
+    ok(s.motion == DIR_DOWN and s.tuning.close_times == [],
+       "S3 a wall close is not timed from an old press")
+    clock.t += 12.6
+    fire_timers()
+
+    s = settled("on")
+    press(s)
+    clock.t += 5
+    tilt(s, "unavailable")
+    clock.t += 10
+    tilt(s, "off")  # dropped at some point while silent
+    ok(s.motion == DIR_DOWN and s.tuning.close_times == [],
+       "S4 a sensor that was silent when the door passed times nothing")
+    clock.t += 12.6
+    fire_timers()
+
     print("ALL SCENARIOS PASS")
 
 

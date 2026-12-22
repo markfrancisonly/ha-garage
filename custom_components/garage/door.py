@@ -175,7 +175,7 @@ class GarageDoor:
             "last_operation": self.last_operation,
             "ambiguous": self.ambiguous,
             "door_position": self.door_position,
-            **self.tuning.memory(),
+            **(self._observe("memory") or {}),
         }
 
     # ---------------------------------------------- timing (tuning.py, optional)
@@ -188,12 +188,17 @@ class GarageDoor:
             _LOGGER.exception("%s: tuning lookup %s failed", self.name, name)
             return configured
 
-    def _observe(self, report: str, *args: Any) -> None:
-        """Tell the tuning what happened; it is not part of the operation."""
+    def _observe(self, report: str, *args: Any) -> Any:
+        """Tell or ask the tuning something; None if it fails. Not part of the operation."""
         try:
-            getattr(self.tuning, report)(*args)
+            return getattr(self.tuning, report)(*args)
         except Exception:  # noqa: BLE001 - tuning must never stop the door
             _LOGGER.exception("%s: tuning %s failed", self.name, report)
+            return None
+
+    def tuning_summary(self) -> dict[str, Any]:
+        """What the tuning uses and measured, for the cover's attributes."""
+        return self._observe("summary") or {}
 
     @property
     def travel_time(self) -> float:
@@ -554,7 +559,6 @@ class GarageDoor:
     def _settle(self, _now: Any) -> None:
         """The window expired quietly — judge what the run or stop meant."""
         self._window_unsub = None
-        self._observe("run_settled")
         tilt_on = self.tilt_on
         direction = self.motion
         pre = self._current_modeled()
@@ -629,6 +633,7 @@ class GarageDoor:
                 self.door_position,
                 bounds,
             )
+        self._observe("run_settled")  # last: this run is judged on the values it ran on
         self._push()
 
     # ---------------------------------------------------------------- helpers

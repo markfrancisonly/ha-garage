@@ -57,6 +57,11 @@ def _times(values: Any) -> list[float]:
     return good[-KEEP:]
 
 
+def _median(times: list[float]) -> float | None:
+    """For display."""
+    return round(median(times), 2) if times else None
+
+
 class Tuning:
     """Timings of one door's clean runs, and what they say."""
 
@@ -145,9 +150,9 @@ class Tuning:
             "self_tuning": self.enabled,
             "travel_time": self.travel_time,
             "travel_time_configured": self.configured_travel_time,
-            "sensor_on_seconds": median(self.open_times) if self.open_times else None,
+            "sensor_on_seconds": _median(self.open_times),
             "sensor_on_samples": len(self.open_times),
-            "sensor_off_seconds": median(self.close_times) if self.close_times else None,
+            "sensor_off_seconds": _median(self.close_times),
             "sensor_off_samples": len(self.close_times),
         }
 

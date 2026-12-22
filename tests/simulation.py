@@ -614,6 +614,18 @@ async def main():
     clock.t += 12.6
     fire_timers()
 
+    # U) a failing tuning takes neither the cover's attributes nor its memory
+    b.last_operation = DIR_UP
+    try:
+        kept, shown = b.memory(), b.tuning_summary()
+    except RuntimeError:
+        kept, shown = {}, None
+    ok(kept.get("last_operation") == DIR_UP and "ambiguous" in kept, "U1 the door's own memory is still saved")
+    ok(shown == {}, "U2 the cover shows no tuning, and still updates")
+    r = tuned(12, [13.1, 13.2] * 3, [4.2, 4.3] * 3)
+    ok(r.tuning_summary()["sensor_off_seconds"] == 13.15 and r.tuning_summary()["sensor_on_seconds"] == 4.25,
+       "U3 the measured medians are shown rounded")
+
     print("ALL SCENARIOS PASS")
 
 

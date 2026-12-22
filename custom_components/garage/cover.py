@@ -140,7 +140,7 @@ class GarageCover(CoverEntity, RestoreEntity):
             ATTR_MODEL_RESIDUAL: self._door.model_residual,
             ATTR_SENSOR_AVAILABLE: self._door.sensor_available,
             ATTR_RELAY_AVAILABLE: self._door.relay_available,
-            **self._door.tuning.summary(),
+            **self._door.tuning_summary(),
         }
 
     async def async_open_cover(self, **kwargs: Any) -> None:

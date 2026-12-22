@@ -19,8 +19,8 @@ Copy `custom_components/garage/` into your HA `config/custom_components/`
 (or add this repo to HACS as a custom repository), restart Home Assistant,
 then **Settings → Devices & services → Add integration → Garage**. Pick the
 relay switch, the position sensor, the max travel time (default 12s), and
-the sensor's flip points in percent open (tilt sensor: ~40 opening / ~60
-closing; reed contact on the sill: ~1/~1). Add one entry per door.
+the sensor's trip point in percent open (tilt sensor: ~40; reed contact on
+the sill: ~1). Add one entry per door.
 
 ## Entities per door
 
@@ -29,7 +29,7 @@ closing; reed contact on the sill: ~1/~1). Add one entry per door.
   `last_press_gap`, `door_position` (closed/mid/open, `mid` only when
   directly confirmed), `position_min`/`position_max` (guaranteed
   percent-open interval from sensor geometry — a reed's closed is `0..1`,
-  a tilt's closed is only `0..60`), `position_estimate` (exact-percent
+  a tilt's closed is only `0..40`), `position_estimate` (exact-percent
   linear model, graded and resynced at every matching sensor crossing),
   `model_residual` (checkpoint truthfulness; a consistent residual means
   travel_time needs calibration).
@@ -60,8 +60,9 @@ Set the travel time roughly. The door times its own closes and opens from
 press to sensor edge. After five timed closes it weighs them against your
 setting (which counts as three samples), so the travel time in use moves
 toward what the door actually does, and only as far as the evidence
-outweighs the setting. It errs long, ignores a single freak timing, and never
-changes a value while the door is moving. Switch it off per door in the
+outweighs the setting. It errs long, ignores a single freak timing, never
+changes a value while the door is moving, and never shortens the travel time on
+a sensor that drops partway down. Switch it off per door in the
 door's settings: the travel time is then used exactly as set, and the
 measurements are still shown. The cover's `self_tuning`, `travel_time`,
 `travel_time_configured`, `sensor_on_seconds`, `sensor_off_seconds` and

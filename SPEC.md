@@ -65,11 +65,15 @@ them is a bug regardless of what else works:
 | `button_switch` | entity, domain `switch` | the momentary relay |
 | `tilt_sensor` | entity, domain `binary_sensor` | position sensor, `on` = open side |
 | `travel_time` | number 5–60 s, default 12 | max full-travel time |
-| `sensor_on_above_pct` | number 0–100, default 40 | % open at which the sensor reads ON while opening (tilt ~40, reed ~1) |
-| `sensor_off_below_pct` | number 0–100, default 60 | % open below which it reads OFF while closing (tilt ~60, reed ~1) |
+| `sensor_trip_pct` | number 0–100, default 40 | % open at which the sensor flips: ON above, OFF below (tilt ~40, reed on the sill ~1) |
+| `self_tuning` | on/off, default on | weigh the travel time and flip points against the door's own timed runs (section 4) |
 
-Unique id = button switch entity id (a relay drives exactly one door).
+Unique id = button switch entity id (a relay drives exactly one door); it
+follows a relay changed in the options, and another door's relay is refused.
 Options flow allows changing all fields except name; changes reload the entry.
+Entries from before the single trip point hold `sensor_on_above_pct` and
+`sensor_off_below_pct` instead; both are used until a trip point is saved in
+the options, which replaces them.
 
 ## 4. State machine
 
@@ -170,26 +174,27 @@ way; only the event label differs.
 ### Sensor geometry metadata → position bounds
 
 The position sensor is binary, but *where it flips* is configurable
-metadata (`sensor_on_above_pct` / `sensor_off_below_pct`, defaults 40/60
-for a mid-mounted tilt sensor; ~1/~1 for a reed contact that only closes at
-fully-closed). Every non-moving state then carries a guaranteed interval
+metadata (`sensor_trip_pct`, default 40 for a mid-mounted tilt sensor; ~1 for
+a reed contact that only closes at fully-closed). Internally there are two flip
+points, `on` while opening and `off` while closing: equal as configured, apart
+once tuned from the door's own timings. Every non-moving state then carries a guaranteed interval
 `position_min..position_max` (percent open), derived from geometry alone:
 
 | Knowledge | Bounds |
 |---|---|
 | confident closed / open | `0..0` / `100..100` |
-| confirmed mid, interrupted open | `0..sensor_on_above_pct` |
-| confirmed mid, interrupted close | `sensor_off_below_pct..100` |
-| fallback, sensor on | `min(thresholds)..100` |
-| fallback, sensor off | `0..max(thresholds)` |
+| confirmed mid, interrupted open | `0..on` |
+| confirmed mid, interrupted close | `off..100` |
+| fallback, sensor on | `min(on, off)..100` |
+| fallback, sensor off | `0..max(on, off)` |
 
 This is why a reed contact's "closed" is trustworthy (`0..1`) while a tilt
-sensor's is not (`0..60`) — the same integration models both honestly, and
+sensor's is not (`0..40`) — the same integration models both honestly, and
 the bounds ride along in attributes and the `garage_stopped_mid_travel`
 event to inform downstream calculations.
 
-The doctrine generalizes across sensor placements purely through these two
-numbers. Example, reed at the sill (~1/~1): the sensor staying "closed"
+The doctrine generalizes across sensor placements purely through these
+numbers. Example, reed at the sill (~1): the sensor staying "closed"
 through a quiet window confirms closed-and-not-open (its bounds are
 `0..1` — decision-grade by geometry, no special case needed); the sensor
 changing opens a full motion window during which additional presses may
@@ -341,7 +346,7 @@ overlapping commands press once. `stop_cover` and `garage.press` are exempt.
 | Entity | Type | Content |
 |---|---|---|
 | `cover.<name>` | cover, device_class `garage` | `opening`/`closing` timer-accurate for the full travel — no template minute-tick lag; else `open`/`closed` from tilt. Attributes: `sensor_available`, `relay_available`, `ambiguous`, `last_operation`, `predicted_press_direction`, `last_press_gap`, `stopped_mid_travel`, `door_position` (closed/mid/open), `position_min`, `position_max`, `position_estimate` (linear model), `model_residual` |
-| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available whenever the tilt sensor is, whatever the relay's state |
+| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start, like the other entities (below) |
 | `binary_sensor.<name>_traveling` | binary_sensor | on while `motion` is active |
 | `sensor.<name>_press_gap` | sensor, s | seconds between the last two presses (<13 = collision) |
 | `sensor.<name>_last_closed_spell` | sensor, s | seconds closed before last reopen (≤5 = obstruction flicker) |
@@ -405,7 +410,7 @@ dashboards/scripts at the new covers and retire the template ones.
 |---|---|---|
 | opening/closing shown | render-hook capped 13s | exact, timer-driven, ends at `travel_time` |
 | end-of-travel state | next render | immediate |
-| mid-travel press guard | 13s idle-guard condition | full state machine; wrong-direction commands defer instead of dying |
+| mid-travel press guard | 13s idle-guard condition | full state machine; a command against a moving door does nothing and is not queued |
 | intent knowledge | none (inferred from tilt) | tracked `last_operation` / `predicted_press_direction` |
 | wall-initiated motion | invisible | adopted from tilt edges (best-effort) |
 | collision handling | gap sensor + automation | `garage_collision` event with direction context |

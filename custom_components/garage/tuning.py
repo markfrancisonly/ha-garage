@@ -19,7 +19,8 @@ Built to make the door steadier, never touchier:
   that is too short reads a good close as a reversal.
 - A close proves the travel is at least that long, never that it is shorter: a
   tilt sensor can drop halfway down. Closes shorten the travel time only when
-  the sensor drops near the floor (NEAR_FLOOR of the configured travel).
+  the sensor drops close to the end of the configured travel (NEAR_FLOOR), so
+  the window never ends more than 0.8 s before that travel does.
 - It is steady during a run. Answers change only when the door reports it has
   settled, or on restore, never while it is moving.
 """
@@ -39,20 +40,21 @@ MAX_SECONDS = MAX_TRAVEL_TIME
 # The travel is taken as this much longer than the slowest trusted close, so
 # the window has room to spare.
 TRAVEL_TAIL = 1.0
-NEAR_FLOOR = 0.75
+NEAR_FLOOR = 2.5  # seconds before the end of the configured travel ...
+NEAR_FLOOR_PART = 0.25  # ... and at most this part of it
 # An edge later than this many configured travels after the press belongs to
 # some other movement (a wall button), not to that press.
 LONGEST_RUN = 1.5
 
 
-def _times(values: Any) -> list[float]:
+def _times(values: Any, longest: float) -> list[float]:
     """Sanitised list of timings (from memory)."""
     if not isinstance(values, list):
         return []
     good = [
         float(v)
         for v in values
-        if isinstance(v, (int, float)) and MIN_SECONDS <= v <= MAX_SECONDS
+        if isinstance(v, (int, float)) and MIN_SECONDS <= v <= longest
     ]
     return good[-KEEP:]
 
@@ -79,6 +81,8 @@ class Tuning:
         self.open_times: list[float] = []
         self.close_times: list[float] = []
         self._started: tuple[float, str] | None = None  # a run not yet timed
+        self._partway = False  # a press stopped the door: its next run is partial
+        self._longest = min(MAX_SECONDS, LONGEST_RUN * self.configured_travel_time)
         self.travel_time = self.configured_travel_time
         self.threshold_on = self.configured_threshold_on
         self.threshold_off = self.configured_threshold_off
@@ -86,22 +90,29 @@ class Tuning:
     # ------------------------------------------------- what the door reports
 
     def run_started(self, now: float, direction: str) -> None:
-        """An idle press started a run."""
-        self._started = (now, direction)
+        """An idle press started a run, with the sensor edge still ahead."""
+        self._started = None if self._partway else (now, direction)
+        self._partway = False
 
     def run_untimed(self) -> None:
-        """This run says nothing about timing: stopped, partial, or not seen."""
+        """A run without a usable edge: none ahead of it, or not seen live."""
         self._started = None
+        self._partway = False
+
+    def run_stopped(self) -> None:
+        """A press landed during travel."""
+        self._started = None
+        self._partway = True
 
     def sensor_edge(self, rising: bool, now: float) -> None:
         """The sensor flipped: time the run it belongs to, if it is clean."""
         started, self._started = self._started, None
+        self._partway = False
         if started is None:
             return
         began, direction = started
         elapsed = round(now - began, 1)
-        longest = min(MAX_SECONDS, LONGEST_RUN * self.configured_travel_time)
-        if (direction == DIR_UP) != rising or not MIN_SECONDS <= elapsed <= longest:
+        if (direction == DIR_UP) != rising or not MIN_SECONDS <= elapsed <= self._longest:
             return
         times = self.open_times if rising else self.close_times
         times.append(elapsed)
@@ -123,7 +134,9 @@ class Tuning:
         if self._tuned(self.close_times):
             n = len(self.close_times)
             slowest = sorted(self.close_times)[-2]
-            if slowest >= NEAR_FLOOR * self.configured_travel_time:
+            if self.configured_travel_time - slowest <= min(
+                NEAR_FLOOR, NEAR_FLOOR_PART * self.configured_travel_time
+            ):
                 travel = round(
                     (
                         PRIOR_WEIGHT * self.configured_travel_time
@@ -165,6 +178,6 @@ class Tuning:
         }
 
     def restore(self, open_times: Any = None, close_times: Any = None) -> None:
-        self.open_times = _times(open_times) or self.open_times
-        self.close_times = _times(close_times) or self.close_times
+        self.open_times = _times(open_times, self._longest) or self.open_times
+        self.close_times = _times(close_times, self._longest) or self.close_times
         self._refresh()

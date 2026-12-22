@@ -425,7 +425,7 @@ class GarageDoor:
             self.motion = None
             self.ambiguous = True
             self.stopped_mid_travel = True
-            self._observe("run_untimed")
+            self._observe("run_stopped")
             if gap is not None and gap < self.travel_time + 1:
                 self._fire(
                     EVENT_COLLISION,
@@ -441,9 +441,9 @@ class GarageDoor:
         else:
             # Idle press starts travel: reverse of the last operation.
             direction = self.predicted_press_direction
-            if not self.ambiguous and self.tilt_on == (direction == DIR_DOWN):
+            if self._tilt is (direction == DIR_DOWN):
                 self._observe("run_started", now, direction)
-            else:  # not a whole run, or no sensor edge ahead of it
+            else:  # no sensor edge ahead of it, or no reading yet
                 self._observe("run_untimed")
             self.motion = direction
             self.last_operation = direction

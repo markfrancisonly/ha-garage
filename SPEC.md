@@ -228,8 +228,8 @@ never an actuation input** (invariant 6).
 ### Self-tuning (optional, `tuning.py`)
 
 The door runs on its configured travel time and sensor flip points. Tuning is
-a separate module the door only reports to (run started, run untimed,
-sensor edge, run settled) and looks values up from. It never presses, decides
+a separate module the door only reports to (run started, run untimed, run
+stopped, sensor edge, run settled) and looks values up from. It never presses, decides
 or holds door state; a failure in it is logged and the door carries on with
 its configured values. The `self_tuning` option (default on) switches the
 lookups; off, they return the configured values, and timing continues so the
@@ -238,9 +238,10 @@ evidence can be read first.
 An idle press starts a stopwatch; the matching sensor edge stops it (rising
 for an opening, falling for a close), also when that edge arrives after the
 window closed, up to 1.5 configured travels after the press. Only whole runs
-count: a press during travel cancels the stopwatch, a run that starts from an
-ambiguous position never starts it, and an edge found when a silent sensor
-returns is not timed. The last 20 timings each way are kept across restarts.
+count: a press during travel cancels the stopwatch, the run after such a stop
+never starts it, and an edge found when a silent sensor returns is not timed.
+What is timed follows from presses and edges alone, never from `ambiguous`
+(invariant 6). The last 20 timings each way are kept across restarts.
 
 - **Minimum evidence.** Nothing is tuned on fewer than 5 timings in that
   direction.
@@ -255,8 +256,9 @@ returns is not timed. The last 20 timings each way are kept across restarts.
   reversal.
 - **A partway sensor does not shorten it.** A close proves the travel is at
   least that long, not that it is no longer: a tilt sensor can drop halfway
-  down. If the slowest trusted close is under 75 % of the configured travel,
-  the configured travel stands.
+  down. Closes shorten the travel only if the slowest trusted one is within
+  2.5 s (and within 25 %) of the configured travel; otherwise that stands. The
+  window therefore never ends more than 0.8 s before the configured travel.
 - **Steady during a run.** Answers change only when the door has settled, or
   on restore.
 - The sensor flip points follow from the medians once there are 5 timings:

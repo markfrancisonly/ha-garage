@@ -458,7 +458,7 @@ async def main():
     ok(fast.travel_time == 12, "O9 four fast closes: the setting stands")
     fast.restore(None, None, None, [], [9.7] * 5)
     ok(fast.travel_time == 11.2, "O10 five: evidence shortens it too, to 11.2 s")
-    fast.restore(None, None, None, [], [9.7] * 4 + [33.0])
+    fast.restore(None, None, None, [], [9.7] * 4 + [17.0])
     ok(fast.travel_time == 11.2, "O11 one freak timing changes nothing")
     fast.restore(None, None, None, [], [12.8, 13.0, 13.1, 13.2, 13.3, 13.9])
     ok(fast.travel_time == 13.5 and fast.travel_time + 0.5 > 13.9,
@@ -576,6 +576,13 @@ async def main():
     ok(tuned(5, [3.0] * 20).travel_time == 5, "R2 ... on a fast door too")
     ok(tuned(12, [9.7] * 5).travel_time == 11.2, "R3 one that drops near the floor still shortens it")
     ok(tuned(50, [54.0] * 5).travel_time == 53.1, "R4 a door slower than 40 s is tuned like any other")
+    ok(tuned(12, [9.0] * 20).travel_time == 12 and tuned(50, [41.0] * 20).travel_time == 50,
+       "R5 a drop well before the set travel does not shorten it, on a slow door either")
+    early = max(round(c - tuned(c, [s / 10] * 20).travel_time - 0.5, 2)
+                for c in (5, 8, 12, 14.5, 30, 60) for s in range(10, c * 10 if c != 14.5 else 145))
+    ok(early <= 0.8, f"R6 whatever the closes say, the window ends at most 0.8 s before the set travel ({early:.1f})")
+    ok(tuned(12, [9.0, 9.0, 9.0, 30.0, 30.0]).tuning.close_times == [9.0] * 3,
+       "R7 stored timings too long for one run are dropped")
 
     # S) only whole runs, seen by a live sensor, are timed
     def settled(tilt_state, travel=12):
@@ -600,6 +607,24 @@ async def main():
     clock.t += 7
     fire_timers()
     ok(s.is_closed and s.tuning.close_times == [], "S2 a close from partway up is not timed")
+    press(s)
+    clock.t += 4.2
+    tilt(s, "on")
+    clock.t += 9
+    fire_timers()
+    ok(s.tuning.open_times == [4.0, 4.2], "S2b the next whole run is timed again")
+
+    timed = []
+    for doubt in (False, True):
+        s = settled("on")
+        s.ambiguous = doubt
+        press(s)
+        clock.t += 11
+        tilt(s, "off")
+        clock.t += 2
+        fire_timers()
+        timed.append(s.tuning.close_times)
+    ok(timed == [[11.0], [11.0]], "S2c the confidence flag does not decide what is timed (invariant 6)")
 
     s = settled("on")
     press(s)  # reverses before the sensor drops: no edge at all
@@ -620,6 +645,16 @@ async def main():
     tilt(s, "off")  # dropped at some point while silent
     ok(s.motion == DIR_DOWN and s.tuning.close_times == [],
        "S4 a sensor that was silent when the door passed times nothing")
+    clock.t += 12.6
+    fire_timers()
+    S["binary_sensor.tilt"] = "unknown"
+    s = dm.GarageDoor(hass, "e11", "Clean", "switch.btn", "binary_sensor.tilt", 12)
+    press(s)
+    clock.t += 1
+    tilt(s, "off")
+    clock.t += 3
+    tilt(s, "on")
+    ok(s.tuning.open_times == [], "S5 a run that began before the first reading is not timed")
     clock.t += 12.6
     fire_timers()
 

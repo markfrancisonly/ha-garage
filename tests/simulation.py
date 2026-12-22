@@ -791,7 +791,7 @@ async def main():
     ok(v.motion is None and len(events) == before, "W2 and nothing reported")
     tilt(v, "on")
     ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0)
-       and v.last_operation == DIR_UP, "W3 the first reading places it, and the doubt stays")
+       and v.last_operation is None, "W3 the first reading places it, and the doubt stays")
 
     def told():
         """What the last stopped event says, and whether it may cause a corrective close."""
@@ -808,7 +808,8 @@ async def main():
     ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (None, False, False)
        and events[-1][1]["tilt"] == "unknown", "W4 a second press is reported as a stop, with no position and no direction")
     tilt(v, "off")
-    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel, "W5 first reading later: still in doubt")
+    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel and v.confirmed_open,
+       "W5 first reading later: still in doubt, and the contact does not call it closed")
     for reading, position in (("on", "open"), ("off", "closed")):
         v = await restarted((DIR_UP, False, "open"), "unknown")
         before = count(EVENT_STOPPED_MID_TRAVEL)
@@ -821,7 +822,7 @@ async def main():
         clock.t += 12.6
         fire_timers()
         ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (position, False, False)
-           and v.door_position == position and v.ambiguous, "W7 reported, not a confirmed mid, nothing that asks for a press")
+           and v.door_position == position and v.ambiguous and v.confirmed_open, "W7 reported, not a confirmed mid, nothing that asks for a press")
     v = await restarted((DIR_UP, False, "open"), "unknown")
     before = count(EVENT_REVERSAL)
     press(v)  # in truth it was closed from the wall while HA was down: this opens it
@@ -845,6 +846,46 @@ async def main():
     n = len(presses)
     await v.async_close()
     ok(v.door_position == "open" and len(presses) == n + 1, "W11 one run later commands work again")
+
+    # stopped by a press nobody could follow: the opener's next direction is unknown
+    v = await restarted((DIR_DOWN, False, "closed"), "unknown")
+    press(v)
+    clock.t += 1
+    tilt(v, "off")
+    clock.t += 1
+    press(v)  # stopped low
+    clock.t += 12.6
+    fire_timers()
+    ok(v.last_operation is None and v.predicted_press_direction is None, "W12 no direction is predicted after it")
+    kept = await rebooted(v, "off")
+    ok(kept.last_operation is None and kept.stopped_mid_travel and kept.confirmed_open, "W13 ... nor after a restart")
+    n = len(presses)
+    await v.async_open()
+    press(v)  # in truth it goes down
+    ok(len(presses) == n + 1 and v.motion is None, "W14 so the next press shows no motion, opening least of all")
+    ok(v.may_be_moving, "W15 ... but it may be moving: a tap must stop it")
+    clock.t += 12.6
+    fire_timers()
+    ok(v.door_position == "closed" and v.last_operation is None and not v.confirmed_open and not v.may_be_moving,
+       "W16 one whole run later the sensor places it, the direction stays unknown")
+    press(v)
+    clock.t += 4
+    tilt(v, "on")
+    ok(v.motion == DIR_UP and v.last_operation == DIR_UP, "W17 ... until an edge shows it")
+
+    s = settled("off")
+    press(s)
+    clock.t += 2
+    press(s)  # stopped low
+    clock.t += 12.6
+    fire_timers()
+    v = await rebooted(s, "on")  # opened the rest of the way meanwhile
+    press(v)
+    clock.t += 11
+    tilt(v, "off")
+    ok(v.tuning.close_times == [11.0], "V14 a door that moved on while down: its next close is timed")
+    clock.t += 12.6
+    fire_timers()
 
     # Y) commands before the first reading
     v = await restarted((DIR_DOWN, False, "closed"), "unavailable")

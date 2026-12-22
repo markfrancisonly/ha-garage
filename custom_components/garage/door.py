@@ -138,10 +138,12 @@ class GarageDoor:
             # Stopped on the other side of the sensor: it has moved past it since.
             self.stopped_mid_travel = False
             self.door_position = None
+            self._observe("run_untimed")
         self._stopped_at = None
         # Only a door stopped partway can be on the other side than its last
-        # operation; if this one is, it was moved while nobody watched.
-        if self.last_operation is None or not self.stopped_mid_travel:
+        # operation; if this one is, it was moved while nobody watched. After
+        # an unseen run only an edge tells the direction (it may have been a stop).
+        if not self.stopped_mid_travel and self._unseen_run_mono is None:
             self.last_operation = DIR_UP if tilt_on else DIR_DOWN
         if self.door_position is None:
             self.door_position = "open" if tilt_on else "closed"
@@ -257,11 +259,28 @@ class GarageDoor:
         return self._tilt is True
 
     @property
-    def predicted_press_direction(self) -> str:
-        """Direction the opener would take on the next idle press."""
+    def predicted_press_direction(self) -> str | None:
+        """Direction the opener would take on the next idle press, if known."""
         if self.last_operation is None:
-            return DIR_UP
+            return None
         return _reverse(self.last_operation)
+
+    @property
+    def may_be_moving(self) -> bool:
+        """In motion, or in a run whose direction is not known yet."""
+        return self.motion is not None or (
+            not self.stopped_mid_travel and self._unseen_run(time.monotonic())
+        )
+
+    @property
+    def stopped_open(self) -> bool:
+        """At rest and not closed, even if the sensor reads closed.
+
+        A confirmed mid, or stopped during a run nobody could follow.
+        """
+        return self.door_position == "mid" or (
+            self.stopped_mid_travel and self.last_operation is None
+        )
 
     @property
     def is_open(self) -> bool:
@@ -276,12 +295,10 @@ class GarageDoor:
         """Not closed, as far as the door can confirm (the contact to consume).
 
         On from the moment the sensor shows the door off the floor, through a
-        close until it settles closed, and while stopped at a confirmed mid.
+        close until it settles closed, and while stopped short of closed.
         A press alone proves nothing: an opening is off until the sensor tips.
         """
-        return (
-            self.tilt_on or self.motion == DIR_DOWN or self.door_position == "mid"
-        )
+        return self.tilt_on or self.motion == DIR_DOWN or self.stopped_open
 
     @property
     def position_bounds(self) -> tuple[float, float] | None:
@@ -442,7 +459,7 @@ class GarageDoor:
             self._unanswered.pop(0)  # the relay answered
         self._down_complete_mono = None  # a press explains a reopening
 
-        if self._tilt is None or self._unseen_run(now):
+        if self._tilt is None or self.last_operation is None or self._unseen_run(now):
             self._handle_unseen_run(now)
         elif self.motion is not None:
             # Press during travel stops the door somewhere unknown.
@@ -483,11 +500,12 @@ class GarageDoor:
         self._arm_window()
 
     def _handle_unseen_run(self, now: float) -> None:
-        """A press before the sensor's first reading, or during such a run.
+        """A press whose direction is not known.
 
-        Memory may be wrong about which way the door goes (it can have been
-        moved while Home Assistant was down), so no motion is claimed until an
-        edge shows one. A second press within one run is a stop.
+        Before the sensor's first reading (memory may be wrong: the door can
+        have been moved while Home Assistant was down), during such a run, or
+        after a stop in one. No motion is claimed until an edge shows it. A
+        second press within one run is a stop.
         """
         self.stopped_mid_travel = (
             self._unseen_run(now) and not self.stopped_mid_travel

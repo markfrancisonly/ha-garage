@@ -103,9 +103,9 @@ class GarageCover(CoverEntity, RestoreEntity):
     def _handle_update(self) -> None:
         self.async_write_ha_state()
 
-    # Always available: Home Assistant drops every command to an unavailable
-    # entity, and stop must always work. Before the sensor's first reading the
-    # state is unknown.
+    @property
+    def available(self) -> bool:
+        return self._door.available
 
     @property
     def is_opening(self) -> bool:
@@ -119,11 +119,9 @@ class GarageCover(CoverEntity, RestoreEntity):
     def is_closed(self) -> bool | None:
         if self._door.motion is not None:
             return False
-        if not self._door.available:
-            return None
-        if self._door.door_position == "mid":
-            # Confirmed mid-travel: the door is demonstrably not closed even
-            # when the binary sensor reads closed (its blind zone).
+        if self._door.stopped_open:
+            # The door is demonstrably not closed even when the binary sensor
+            # reads closed (its blind zone).
             return False
         return not self._door.tilt_on
 
@@ -163,7 +161,7 @@ class GarageCover(CoverEntity, RestoreEntity):
         (SPEC invariant 6) and dead-tap on a stuck door. Wall-button truth
         instead: moving -> stop, sensor closed-side -> open, else -> close.
         """
-        if self._door.motion is not None:
+        if self._door.may_be_moving:
             await self._door.async_stop()
         elif self._door.tilt_on:
             await self._door.async_close()

@@ -36,7 +36,7 @@ the sill: ~1). Add one entry per door.
 - `binary_sensor.<name>` — the door as a contact: on while it is not
   confirmed closed. Point alarms, groups and scripts at this, not at the raw
   tilt sensor: it stays on through a close until the door settles, and it is
-  on for a door stopped at a confirmed mid, where the tilt sensor reads closed.
+  on for a door stopped short of closed, where the tilt sensor may read closed.
 - `binary_sensor.<name>_traveling` — on while the door is in motion.
 - `sensor.<name>_press_gap` ("Time between last two presses") — seconds between the last two presses
   (< travel time ⇒ a press landed mid-travel).

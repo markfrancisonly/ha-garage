@@ -317,12 +317,15 @@ restart; the state settles from the tilt sensor's first reading:
   closed at the start.
 - **A press before the first reading** claims no motion: memory may be wrong
   about which way the door goes, and policies act on `opening`. The position is
-  `ambiguous` and placed by the sensor's reading; the first edge shows the
-  direction and is adopted like a wall press. For one window after the press
-  `open_cover` and `close_cover` are refused, since the door may be moving. A
-  second press in that window is a stop: `garage_stopped_mid_travel` fires with
+  `ambiguous` and placed by the sensor's reading; `last_operation` and
+  `predicted_press_direction` are unknown until an edge shows the direction,
+  which is adopted like a wall press. While the direction is unknown every press
+  claims no motion. For one window after such a press `open_cover` and
+  `close_cover` are refused, since the door may be moving, and `toggle` stops it.
+  A second press in that window is a stop: `garage_stopped_mid_travel` fires with
   an empty `interrupted_direction`, never a confirmed `mid`, so a person is told
-  and no policy takes it for an interrupted close.
+  and no policy takes it for an interrupted close. The door then counts as not
+  closed (cover `open`, contact on) whatever the sensor reads, until it moves.
 
 ## 5. Services
 
@@ -341,7 +344,8 @@ restart; the state settles from the tilt sensor's first reading:
 - **`cover.stop_cover`** — unconditional immediate press (invariant 3).
 - **`cover.toggle`** — entity override, dispatching on **raw sensor +
   motion** (NOT on `is_closed`, which carries the display-only mid
-  override): moving → stop; sensor off → open; sensor on → close. A tap
+  override): moving, or possibly moving unseen (§4 Restart) → stop; sensor off →
+  open; sensor on → close. A tap
   always acts, exactly like the wall button. This is what dashboards and
   watch scripts call.
 - **`garage.press`** (entity service on the cover) — explicit raw press,
@@ -359,18 +363,16 @@ second press would stop it. Each edge answers one press. `stop_cover` and
 | Entity | Type | Content |
 |---|---|---|
 | `cover.<name>` | cover, device_class `garage` | `opening`/`closing` timer-accurate for the full travel — no template minute-tick lag; else `open`/`closed` from tilt. Attributes: `sensor_available`, `relay_available`, `ambiguous`, `last_operation`, `predicted_press_direction`, `last_press_gap`, `stopped_mid_travel`, `door_position` (closed/mid/open), `position_min`, `position_max`, `position_estimate` (linear model), `model_residual` |
-| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and at a confirmed `mid`; an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start |
+| `binary_sensor.<name>` | binary_sensor, device_class `garage_door` | the door as a contact, for alarms, groups and scripts: on while the door is not confirmed closed. On when the sensor shows it off the floor, through a close until it settles closed, and while stopped short of closed (a confirmed `mid`, or a stop in an unseen run); an opening stays off until the sensor tips (a press alone proves nothing). Available from the sensor's first reading after a start |
 | `binary_sensor.<name>_traveling` | binary_sensor | on while `motion` is active |
 | `sensor.<name>_press_gap` | sensor, s | seconds between the last two presses (<13 = collision) |
 | `sensor.<name>_last_closed_spell` | sensor, s | seconds closed before last reopen (≤5 = obstruction flicker) |
 
-Until the tilt sensor's first reading after a start the cover is `unknown` and
-the other entities are `unavailable`. The cover is never unavailable: Home
-Assistant drops every command to an unavailable entity, and stop must always
-work (invariant 3). Before that reading `stop_cover` and `garage.press` press,
-`open_cover` and `close_cover` do nothing. From then on the last reading is held while the sensor or the
-relay entity is unavailable: a silent sensor is no news, not a door that
-vanished. The cover's `sensor_available` and `relay_available` attributes say
+Until the tilt sensor's first reading after a start every entity is
+`unavailable`, and Home Assistant drops all commands to an unavailable entity,
+`stop_cover` and `garage.press` included. From then on the last reading is held
+while the sensor or the relay entity is unavailable: a silent sensor is no news,
+not a door that vanished. The cover's `sensor_available` and `relay_available` attributes say
 which input is missing. A reading that differs when the sensor returns is
 taken as an edge then. A command while the relay is unavailable sends nothing
 and logs a warning.

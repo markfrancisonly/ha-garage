@@ -77,6 +77,7 @@ class GarageCover(CoverEntity, RestoreEntity):
                 kept.get("door_position"),
                 kept.get("open_times"),
                 kept.get("close_times"),
+                kept.get("stopped_at"),
             )
         elif last is not None:  # stored before the door kept its own memory
             self._door.restore(

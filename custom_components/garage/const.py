@@ -26,9 +26,6 @@ CONF_THRESHOLD_OFF = "sensor_off_below_pct"  # legacy key, still honored
 # Relay cannot physically cycle faster than this; presses closer together
 # than MIN_PRESS_INTERVAL are refused (not queued).
 MIN_PRESS_INTERVAL = 1.0
-# A press sent but not yet seen on the relay may still move the door: no other
-# open or close is sent until the relay answers, or for this long.
-RELAY_ANSWER_TIME = 10.0
 
 # A reopen this soon after a completed close is the opener auto-reversing
 # off an obstruction at the floor — not a person. Reclassified as a (late)

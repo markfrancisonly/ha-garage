@@ -300,24 +300,29 @@ never short).
 
 ### Restart
 
-`last_operation`, `ambiguous` and a confirmed `mid` (with its bounds and
-`stopped_mid_travel`) are restored. `motion` never survives a restart; the
-state settles from the tilt sensor's first reading:
+`last_operation`, `ambiguous`, a confirmed `mid`, and a stop (a press during
+travel, with the sensor's reading there) are restored. `motion` never survives a
+restart; the state settles from the tilt sensor's first reading:
 
-- Nothing restored, or the door was at a confident end: `last_operation` is
-  taken from tilt (`on` → `up`, `off` → `down`). If that differs from what was
-  restored, the door was moved while Home Assistant was down.
-- A restored `mid` holds only while the sensor still reads the side the door
-  was stopped on. The other reading means it has moved since: the position
-  falls back to the sensor and stays `ambiguous`.
+- Not stopped partway: `last_operation` is taken from tilt (`on` → `up`, `off` →
+  `down`). If that differs from what was restored, the door was moved while Home
+  Assistant was down.
+- Stopped partway, sensor unchanged: everything restored holds.
+- Stopped partway, sensor changed: the door has moved past it since. It is no
+  longer stopped or `mid`; the position falls back to the sensor and stays
+  `ambiguous`.
+- What is restored follows from observed presses and readings, never from
+  `ambiguous` (invariant 6).
 - `last_closed_spell` of the first reopening is unknown if the door was already
   closed at the start.
-- A run that began before the first reading has no known direction (memory only
-  predicts it) until an edge shows it. It settles `ambiguous`, at the end the
-  sensor reads now or first, and reports no reversal. A stop during it is never a
-  confirmed `mid`; `garage_stopped_mid_travel` and `garage_collision` still fire,
-  with `interrupted_direction` empty and `tilt` possibly `unknown`, so a person is
-  told and no policy mistakes it for an interrupted close.
+- **A press before the first reading** claims no motion: memory may be wrong
+  about which way the door goes, and policies act on `opening`. The position is
+  `ambiguous` and placed by the sensor's reading; the first edge shows the
+  direction and is adopted like a wall press. For one window after the press
+  `open_cover` and `close_cover` are refused, since the door may be moving. A
+  second press in that window is a stop: `garage_stopped_mid_travel` fires with
+  an empty `interrupted_direction`, never a confirmed `mid`, so a person is told
+  and no policy takes it for an interrupted close.
 
 ## 5. Services
 
@@ -345,8 +350,9 @@ state settles from the tilt sensor's first reading:
 A 1-second internal rate limit refuses presses closer together than the relay
 can physically cycle (returns without pressing, logs at debug). After a press is
 sent, `open_cover` and `close_cover` are refused with a warning until the relay's
-edge comes back, for at most 10 seconds: the door may already be moving, and a
-second press would stop it. `stop_cover` and `garage.press` are exempt from both.
+edge comes back, for at most one window: the door may already be moving, and a
+second press would stop it. Each edge answers one press. `stop_cover` and
+`garage.press` are exempt from both.
 
 ## 6. Entities (one device per entry)
 

@@ -540,9 +540,12 @@ async def main():
     clock.t += 1.1
     await q.async_open()
     ok(len(presses) == before + 2, "Q4 ... nor after the rate limit: the door may be moving")
-    clock.t += 10
+    clock.t += 10.5
     await q.async_open()
-    ok(len(presses) == before + 3, "Q5 a relay that never answers does not block commands for good")
+    ok(len(presses) == before + 2, "Q5 ... nor while an unanswered press could still be moving it")
+    clock.t += 1
+    await q.async_open()
+    ok(len(presses) == before + 3, "Q5b a relay that never answers does not block commands for good")
 
     S["binary_sensor.tilt"] = "on"
     q = dm.GarageDoor(hass, "e9", "Hanging", "switch.btn", "binary_sensor.tilt", 12)
@@ -563,6 +566,21 @@ async def main():
     before = len(presses)
     await q.async_close()
     ok(len(presses) == before + 1, "Q6 a call that returns late does not hold up a later close")
+
+    q = dm.GarageDoor(hass, "e9", "Two", "switch.btn", "binary_sensor.tilt", 12)
+    await q.async_setup()
+    press(q)
+    ok(q.motion == DIR_DOWN, "Q7 closing")
+    clock.t += 2
+    await q.async_stop()
+    clock.t += 1.2
+    await q.async_raw_press()
+    clock.t += 0.1
+    press(q)  # the relay answers the stop; the second press is still on its way
+    before = len(presses)
+    clock.t += 1.1
+    await q.async_close()
+    ok(len(presses) == before, "Q8 one answer settles one press: the other is still awaited")
 
     # R) what a close may say about the travel time
     def tuned(configured, closes, opens=()):
@@ -722,54 +740,111 @@ async def main():
     clock.t += 12.6
     fire_timers()
 
-    # W) a press before the sensor has reported at all
-    v = await restarted((DIR_UP, False, "open"), "unavailable")
-    press(v)
-    ok(v.motion == DIR_DOWN, "W1 the press is seen")
+    # what survives a restart is what was observed, not how sure the door was
+    for doubt in (False, True):
+        v = await restarted((DIR_UP, doubt, "open"), "off")
+        before, n = count(EVENT_REVERSAL), len(presses)
+        press(v)
+        clock.t += 4
+        tilt(v, "on")
+        clock.t += 8.6
+        fire_timers()
+        await v.async_close()
+        ok(count(EVENT_REVERSAL) == before and v.is_open and len(presses) == n + 1,
+           f"V9 closed while down, then opened and closed: the same with ambiguous={doubt} (invariant 6)")
+
+    async def rebooted(old, tilt_state):
+        S["binary_sensor.tilt"] = tilt_state
+        v = dm.GarageDoor(hass, "e12", "Boot", "switch.btn", "binary_sensor.tilt", 12)
+        v.restore(**old.memory())
+        await v.async_setup()
+        return v
+
+    s = settled("off")
+    press(s)
+    clock.t += 4
+    tilt(s, "on")
+    clock.t += 3
+    press(s)  # stopped above the sensor: no confirmed mid
     clock.t += 12.6
     fire_timers()
-    ok(v.door_position is None and v.ambiguous and v.motion is None and v.position_bounds is None,
-       "W2 no sensor: no verdict")
+    v = await rebooted(s, "on")
+    ok(v.stopped_mid_travel and v.last_operation == DIR_UP and v.ambiguous, "V10 a stop above the sensor is remembered")
+    press(v)
+    clock.t += 3
+    tilt(v, "off")
+    ok(v.motion == DIR_DOWN and v.tuning.close_times == [], "V11 ... so the partial close after it is not timed")
+    v = await rebooted(s, "off")
+    ok(not v.stopped_mid_travel and v.last_operation == DIR_DOWN, "V12 moved past the sensor while down: not stopped there any more")
+    v = await rebooted(await rebooted(s, "unknown"), "on")
+    ok(v.stopped_mid_travel and v.last_operation == DIR_UP, "V13 a second restart before any reading loses nothing")
+
+    # W) presses before the sensor's first reading: nobody can tell which way the
+    # door goes, so no motion is claimed until an edge shows it
+    v = await restarted((DIR_UP, False, "open"), "unavailable")
+    before = len(events)
+    press(v)
+    ok(v.motion is None and v.ambiguous and v.door_position is None and v.position_bounds is None,
+       "W1 no motion and no position claimed")
+    clock.t += 12.6
+    fire_timers()
+    ok(v.motion is None and len(events) == before, "W2 and nothing reported")
     tilt(v, "on")
     ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0)
-       and v.last_operation == DIR_UP, "W3 its first reading decides, and the doubt stays")
-    v = await restarted((DIR_UP, False, "open"), "unknown")
-    press(v)
-    clock.t += 2
-    press(v)
-    ok(events[-1][0] == EVENT_COLLISION and events[-1][1]["tilt"] == "unknown", "W4 events say the sensor is unknown")
+       and v.last_operation == DIR_UP, "W3 the first reading places it, and the doubt stays")
 
     def told():
         """What the last stopped event says, and whether it may cause a corrective close."""
         e = [e[1] for e in events if e[0] == EVENT_STOPPED_MID_TRAVEL][-1]
         return e["position"], e["confirmed_mid"], e["interrupted_direction"] == "down" and e["tilt"] == "on"
 
-    before = count(EVENT_STOPPED_MID_TRAVEL)
-    clock.t += 12.6
-    fire_timers()
-    ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (None, False, False),
-       "W5 the stop is reported, with no position and no direction")
-    tilt(v, "off")
-    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel, "W6 first reading later: still in doubt")
     v = await restarted((DIR_UP, False, "open"), "unknown")
+    before = count(EVENT_STOPPED_MID_TRAVEL)
     press(v)
     clock.t += 2
     press(v)
-    clock.t += 1
-    tilt(v, "on")  # the first reading comes while the stop is being watched
-    clock.t += 11.6
+    clock.t += 12.6
     fire_timers()
-    ok(told() == ("open", False, False) and v.ambiguous,
-       "W7 no confirmed mid without a reading before the run, and nothing that asks for a press")
+    ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (None, False, False)
+       and events[-1][1]["tilt"] == "unknown", "W4 a second press is reported as a stop, with no position and no direction")
+    tilt(v, "off")
+    ok(v.door_position == "closed" and v.ambiguous and v.stopped_mid_travel, "W5 first reading later: still in doubt")
+    for reading, position in (("on", "open"), ("off", "closed")):
+        v = await restarted((DIR_UP, False, "open"), "unknown")
+        before = count(EVENT_STOPPED_MID_TRAVEL)
+        press(v)
+        clock.t += 1
+        tilt(v, reading)  # the first reading comes during the run
+        clock.t += 1
+        press(v)
+        ok(v.motion is None and v.stopped_mid_travel, f"W6 stopped after a first reading {reading}")
+        clock.t += 12.6
+        fire_timers()
+        ok(count(EVENT_STOPPED_MID_TRAVEL) == before + 1 and told() == (position, False, False)
+           and v.door_position == position and v.ambiguous, "W7 reported, not a confirmed mid, nothing that asks for a press")
     v = await restarted((DIR_UP, False, "open"), "unknown")
     before = count(EVENT_REVERSAL)
-    press(v)  # taken for a close; in truth it was closed from the wall while HA was down
-    clock.t += 6
+    press(v)  # in truth it was closed from the wall while HA was down: this opens it
+    clock.t += 1
+    tilt(v, "off")
+    n = len(presses)
+    await v.async_open()
+    ok(len(presses) == n and v.motion is None, "W8 it may be moving: an open is refused")
+    clock.t += 3
     tilt(v, "on")
-    clock.t += 6.6
+    ok(v.motion == DIR_UP and count(EVENT_REVERSAL) == before, "W9 the first edge shows the direction: opening, no obstruction")
+    clock.t += 12.6
     fire_timers()
-    ok(count(EVENT_REVERSAL) == before and v.door_position == "open" and v.last_operation == DIR_UP,
-       "W8 no obstruction reported for a run whose direction was never known")
+    ok(v.is_open and not v.ambiguous, "W10 settled open")
+    v = await restarted((DIR_UP, False, "open"), "unknown")
+    press(v)
+    clock.t += 1
+    tilt(v, "on")
+    clock.t += 11.6
+    fire_timers()
+    n = len(presses)
+    await v.async_close()
+    ok(v.door_position == "open" and len(presses) == n + 1, "W11 one run later commands work again")
 
     # Y) commands before the first reading
     v = await restarted((DIR_DOWN, False, "closed"), "unavailable")

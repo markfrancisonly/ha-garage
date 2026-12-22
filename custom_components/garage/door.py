@@ -133,10 +133,17 @@ class GarageDoor:
         """
         if self.motion is not None:
             return
-        if self.last_operation is None:
+        # Stopped high means the sensor was on, stopped low that it was off. The
+        # other reading: the door has moved past the sensor since.
+        if self.door_position == "mid" and tilt_on != (
+            self._interrupted_direction == DIR_DOWN
+        ):
+            self.door_position = None
+            self.stopped_mid_travel = False
+        # At a settled end the last operation and the sensor always agree; if
+        # not, the door was moved while nobody watched.
+        if self.last_operation is None or not self.ambiguous:
             self.last_operation = DIR_UP if tilt_on else DIR_DOWN
-        if not tilt_on and self._tilt_off_since is None:
-            self._tilt_off_since = time.monotonic()
         if self.door_position is None:
             self.door_position = "open" if tilt_on else "closed"
         if self.modeled_position is None:
@@ -164,10 +171,12 @@ class GarageDoor:
             self.last_operation = last_operation
         if ambiguous is not None:
             self.ambiguous = bool(ambiguous)
-        # A confirmed "mid" survives restarts; endpoints re-derive from the
-        # sensor at setup.
+        # A confirmed "mid" survives restarts (a press stopped the last
+        # operation); endpoints re-derive from the sensor at setup.
         if self.ambiguous and door_position == "mid":
             self.door_position = "mid"
+            self.stopped_mid_travel = True
+            self._interrupted_direction = self.last_operation
 
     def memory(self) -> dict[str, Any]:
         """What survives a restart (the cover stores it, restore() takes it)."""
@@ -279,9 +288,7 @@ class GarageDoor:
         if self.door_position == "mid":
             if self._interrupted_direction == DIR_UP:
                 return (0.0, self.threshold_on)
-            if self._interrupted_direction == DIR_DOWN:
-                return (self.threshold_off, 100.0)
-            return (0.0, 100.0)  # restored mid without run context
+            return (self.threshold_off, 100.0)
         if self.tilt_on:
             return (min(self.threshold_on, self.threshold_off), 100.0)
         return (0.0, max(self.threshold_on, self.threshold_off))
@@ -469,10 +476,15 @@ class GarageDoor:
         else:  # it flipped while silent: nobody knows when
             self._observe("run_untimed")
 
-        if rising and self._tilt_off_since is not None:
-            self.last_closed_spell = round(now - self._tilt_off_since, 1)
+        if rising:
+            # Closed since before the start: for how long is not known.
+            self.last_closed_spell = (
+                None
+                if self._tilt_off_since is None
+                else round(now - self._tilt_off_since, 1)
+            )
             self._tilt_off_since = None
-        if not rising:
+        else:
             self._tilt_off_since = now
 
         if self.motion is not None:
@@ -559,6 +571,15 @@ class GarageDoor:
     def _settle(self, _now: Any) -> None:
         """The window expired quietly — judge what the run or stop meant."""
         self._window_unsub = None
+        if self._tilt is None:
+            # Not one reading since the start: no verdict. The first one fills
+            # in the position (_seed).
+            self.motion = None
+            self.ambiguous = True
+            self._model_freeze()
+            self.modeled_position = None
+            self._push()
+            return
         tilt_on = self.tilt_on
         direction = self.motion
         pre = self._current_modeled()
@@ -646,7 +667,9 @@ class GarageDoor:
                 "name": self.name,
                 "cover_entity_id": self.cover_entity_id,
                 "button_entity_id": self.button_entity_id,
-                "tilt": STATE_ON if self.tilt_on else STATE_OFF,
+                "tilt": {True: STATE_ON, False: STATE_OFF}.get(
+                    self._tilt, STATE_UNKNOWN
+                ),
                 **data,
             },
         )

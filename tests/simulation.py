@@ -626,6 +626,60 @@ async def main():
     ok(r.tuning_summary()["sensor_off_seconds"] == 13.15 and r.tuning_summary()["sensor_on_seconds"] == 4.25,
        "U3 the measured medians are shown rounded")
 
+    # V) a restart: what was known is kept whole, unless the sensor says the door
+    # moved while Home Assistant was down
+    async def restarted(old, tilt_state):
+        S["binary_sensor.tilt"] = tilt_state
+        v = dm.GarageDoor(hass, "e12", "Boot", "switch.btn", "binary_sensor.tilt", 12)
+        v.restore(*old)
+        await v.async_setup()
+        return v
+
+    v = await restarted((DIR_DOWN, True, "mid"), "on")
+    ok(v.door_position == "mid" and v.stopped_mid_travel and v.position_bounds == (60.0, 100.0),
+       "V1 stopped high: still mid, stopped, 60..100")
+    v = await restarted((DIR_UP, True, "mid"), "off")
+    ok(v.door_position == "mid" and v.stopped_mid_travel and v.position_bounds == (0.0, 40.0),
+       "V2 stopped low: still mid, stopped, 0..40")
+    v = await restarted((DIR_DOWN, True, "mid"), "off")
+    ok(v.door_position == "closed" and not v.stopped_mid_travel and not v.confirmed_open and v.ambiguous,
+       "V3 stopped high, closed meanwhile: no longer mid, contact off, still ambiguous")
+    v = await restarted((DIR_UP, True, "mid"), "on")
+    ok(v.door_position == "open" and not v.stopped_mid_travel and v.ambiguous,
+       "V4 stopped low, opened meanwhile: no longer mid")
+    v = await restarted((DIR_UP, False, "open"), "off")
+    ok(v.last_operation == DIR_DOWN, "V5 open before, closed now: the next press opens it")
+    before = count(EVENT_REVERSAL)
+    clock.t += 2
+    press(v)
+    ok(v.motion == DIR_UP, "V6 ... and is seen as an opening")
+    clock.t += 2
+    tilt(v, "on")
+    ok(count(EVENT_REVERSAL) == before, "V7 ... not as an obstruction")
+    ok(v.last_closed_spell is None, "V8 closed since before the start: the closed time is unknown, not 4 s")
+    clock.t += 12.6
+    fire_timers()
+
+    # W) a press before the sensor has reported at all
+    v = await restarted((DIR_UP, False, "open"), "unavailable")
+    press(v)
+    ok(v.motion == DIR_DOWN, "W1 the press is seen")
+    clock.t += 12.6
+    fire_timers()
+    ok(v.door_position is None and v.ambiguous and v.motion is None, "W2 no sensor: no verdict")
+    tilt(v, "on")
+    ok(v.door_position == "open" and v.ambiguous and v.position_bounds == (40.0, 100.0),
+       "W3 its first reading decides, and the doubt stays")
+    v = await restarted((DIR_UP, False, "open"), "unknown")
+    press(v)
+    clock.t += 2
+    press(v)
+    ok(events[-1][0] == EVENT_COLLISION and events[-1][1]["tilt"] == "unknown", "W4 events say the sensor is unknown")
+    before = count(EVENT_STOPPED_MID_TRAVEL)
+    clock.t += 12.6
+    fire_timers()
+    ok(v.door_position is None and count(EVENT_STOPPED_MID_TRAVEL) == before, "W5 no position claimed for the stop")
+
     print("ALL SCENARIOS PASS")
 
 

@@ -293,9 +293,20 @@ never short).
 
 ### Restart
 
-`last_operation` and `ambiguous` are restored. `motion` never survives a
-restart; the state settles from the tilt sensor. If nothing is restored,
-`last_operation` is seeded from tilt (`on` → `up`, `off` → `down`).
+`last_operation`, `ambiguous` and a confirmed `mid` (with its bounds and
+`stopped_mid_travel`) are restored. `motion` never survives a restart; the
+state settles from the tilt sensor's first reading:
+
+- Nothing restored, or the door was at a confident end: `last_operation` is
+  taken from tilt (`on` → `up`, `off` → `down`). If that differs from what was
+  restored, the door was moved while Home Assistant was down.
+- A restored `mid` holds only while the sensor still reads the side the door
+  was stopped on. The other reading means it has moved since: the position
+  falls back to the sensor and stays `ambiguous`.
+- `last_closed_spell` of the first reopening is unknown if the door was already
+  closed at the start.
+- A run or stop observed before the first reading gets no verdict: `ambiguous`,
+  no `door_position`, no event at settle.
 
 ## 5. Services
 

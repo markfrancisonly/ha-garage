@@ -16,7 +16,7 @@ never presses the button on its own, and says so when it isn't sure of the posit
 3. Fill in the form:
    - **Button relay**: the momentary switch wired to the opener.
    - **Position sensor**: a binary sensor that is on when the door is open.
-   - **Travel time**: seconds for a full opening or closing, 5 to 60. Default: 12.
+   - **Travel time**: seconds for a full opening or closing, 5 to 60. Default: 15.
    - **Sensor trip point**: how far the door is open when the sensor changes, in percent. About 40 for
      a tilt sensor, about 1 for a reed contact on the sill.
    - **Self-tuning**: on by default. See [Self-tuning](#self-tuning).

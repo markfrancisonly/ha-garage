@@ -15,6 +15,7 @@ from .const import (
     CONF_TILT,
     CONF_TRAVEL_TIME,
     CONF_TRIP,
+    DEFAULT_TRAVEL_TIME,
     DEFAULT_TRIP,
     DOMAIN,
     PLATFORMS,
@@ -50,7 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GarageConfigEntry) -> bo
         entry.title,
         relay,
         _opt(entry, CONF_TILT),
-        _opt(entry, CONF_TRAVEL_TIME, 12.0),
+        _opt(entry, CONF_TRAVEL_TIME, DEFAULT_TRAVEL_TIME),
         trip_point(entry),
         bool(_opt(entry, CONF_SELF_TUNING, True)),
     )

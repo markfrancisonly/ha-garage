@@ -13,7 +13,7 @@ policy. This document is the contract; code follows it.
     operation** (closed → opens, open → closes, stopped-mid-travel → reverses
     the interrupted direction);
   - while the door is **in motion**: **stops** it, mid-travel.
-- Travel takes up to `travel_time` seconds (configurable, default 12).
+- Travel takes up to `travel_time` seconds (configurable, default 15).
 - An obstruction during a **close** makes the opener **auto-reverse to open**
   on its own (no press).
 - The tilt sensor only distinguishes *mostly open* (`on`) from *at least
@@ -64,7 +64,7 @@ them is a bug regardless of what else works:
 | `name` | text | e.g. "Right Garage Door" |
 | `button_switch` | entity, domain `switch` | the momentary relay |
 | `tilt_sensor` | entity, domain `binary_sensor` | position sensor, `on` = open side |
-| `travel_time` | number 5–60 s, default 12 | max full-travel time |
+| `travel_time` | number 5–60 s, default 15 | max full-travel time |
 | `sensor_trip_pct` | number 0–100, default 40 | % open at which the sensor flips: ON above, OFF below (tilt ~40, reed on the sill ~1) |
 | `self_tuning` | on/off, default on | correct the travel time and trip point from the door's own timed runs (section 4) |
 

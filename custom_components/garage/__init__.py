@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONF_BUTTON,
     CONF_SELF_TUNING,
-    CONF_THRESHOLD_OFF,
     CONF_THRESHOLD_ON,
     CONF_TILT,
     CONF_TRAVEL_TIME,
@@ -29,16 +28,9 @@ def _opt(entry: ConfigEntry, key: str, default=None):
     return entry.options.get(key, entry.data.get(key, default))
 
 
-def trip_points(entry: ConfigEntry) -> tuple[float, float]:
-    """Where the sensor flips (on above, off below).
-
-    Old entries hold the two as separate legacy keys; a trip point saved in the
-    options since then replaces both.
-    """
-    if CONF_TRIP in entry.options:
-        return entry.options[CONF_TRIP], entry.options[CONF_TRIP]
-    trip = _opt(entry, CONF_TRIP, DEFAULT_TRIP)
-    return _opt(entry, CONF_THRESHOLD_ON, trip), _opt(entry, CONF_THRESHOLD_OFF, trip)
+def trip_point(entry: ConfigEntry) -> float:
+    """Where the sensor flips; entries from before the one setting have it as "on above"."""
+    return _opt(entry, CONF_TRIP, _opt(entry, CONF_THRESHOLD_ON, DEFAULT_TRIP))
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GarageConfigEntry) -> bool:
@@ -59,7 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GarageConfigEntry) -> bo
         relay,
         _opt(entry, CONF_TILT),
         _opt(entry, CONF_TRAVEL_TIME, 12.0),
-        *trip_points(entry),
+        trip_point(entry),
         bool(_opt(entry, CONF_SELF_TUNING, True)),
     )
     entry.runtime_data = door

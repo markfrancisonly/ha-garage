@@ -66,14 +66,13 @@ them is a bug regardless of what else works:
 | `tilt_sensor` | entity, domain `binary_sensor` | position sensor, `on` = open side |
 | `travel_time` | number 5–60 s, default 12 | max full-travel time |
 | `sensor_trip_pct` | number 0–100, default 40 | % open at which the sensor flips: ON above, OFF below (tilt ~40, reed on the sill ~1) |
-| `self_tuning` | on/off, default on | weigh the travel time and flip points against the door's own timed runs (section 4) |
+| `self_tuning` | on/off, default on | correct the travel time and trip point from the door's own timed runs (section 4) |
 
 Unique id = button switch entity id (a relay drives exactly one door); it
 follows a relay changed in the options, and another door's relay is refused.
 Options flow allows changing all fields except name; changes reload the entry.
-Entries from before the single trip point hold `sensor_on_above_pct` and
-`sensor_off_below_pct` instead; both are used until a trip point is saved in
-the options, which replaces them.
+Older entries hold `sensor_on_above_pct` and `sensor_off_below_pct` instead; the
+first is their trip point.
 
 ## 4. State machine
 
@@ -175,18 +174,19 @@ way; only the event label differs.
 
 The position sensor is binary, but *where it flips* is configurable
 metadata (`sensor_trip_pct`, default 40 for a mid-mounted tilt sensor; ~1 for
-a reed contact that only closes at fully-closed). Internally there are two flip
-points, `on` while opening and `off` while closing: equal as configured, apart
-once tuned from the door's own timings. Every non-moving state then carries a guaranteed interval
-`position_min..position_max` (percent open), derived from geometry alone:
+a reed contact that only closes at fully-closed). It is one point, the same for
+opening and closing: the sensor is fixed to the door. Every non-moving state
+then carries an interval `position_min..position_max` (percent open), derived
+from the trip point. It is as exact as that value, which is an estimate once
+tuned:
 
 | Knowledge | Bounds |
 |---|---|
 | confident closed / open | `0..0` / `100..100` |
-| confirmed mid, interrupted open | `0..on` |
-| confirmed mid, interrupted close | `off..100` |
-| fallback, sensor on | `min(on, off)..100` |
-| fallback, sensor off | `0..max(on, off)` |
+| confirmed mid, interrupted open | `0..trip` |
+| confirmed mid, interrupted close | `trip..100` |
+| fallback, sensor on | `trip..100` |
+| fallback, sensor off | `0..trip` |
 
 This is why a reed contact's "closed" is trustworthy (`0..1`) while a tilt
 sensor's is not (`0..40`) — the same integration models both honestly, and
@@ -203,21 +203,21 @@ manifest (stop/collision machinery).
 ### Continuous position model (linear) with validity checkpoints
 
 Alongside the confirmable buckets, the integration always maintains an
-**exact-percent model** (`position_estimate`). The door advances at a
+**percent-open model** (`position_estimate`). The door advances at a
 linear rate, so while moving:
 `position = start ± 100 × elapsed / travel_time` (clamped 0..100),
 computed on read; frozen on stops; snapped to 0/100 at confident
 endpoints.
 
-The sensor thresholds are the model's **validity checkpoints**: every
+The sensor trip point is the model's **validity checkpoint**: every
 crossing that matches the motion direction happens at a known percent, so
 the model is *graded* there (`model_residual` = modeled − expected; over
 ±15 logs a warning) and *resynced* to the checkpoint either way — the
 crossing is ground truth. Crossings that contradict the motion (reversals,
 bounces) re-anchor without grading: they are physics, not model error.
-Because travel is linear, a consistent residual sign across checkpoints
-means `travel_time` is mis-set — the residual doubles as a calibration
-aid. At a confirmed stop the estimate is clamped into the confirmable
+Because travel is linear, the residual doubles as a calibration aid: with a
+wrong `travel_time`, openings and closes are off in opposite directions; with a
+wrong trip point, both are off the same way. At a confirmed stop the estimate is clamped into the confirmable
 bounds.
 
 Hierarchy of truth, weakest last: sensor crossings and completed travels
@@ -227,7 +227,7 @@ never an actuation input** (invariant 6).
 
 ### Self-tuning (optional, `tuning.py`)
 
-The door runs on its configured travel time and sensor flip points. Tuning is
+The door runs on its configured travel time and sensor trip point. Tuning is
 a separate module the door only reports to (run started, run untimed, run
 stopped, sensor edge, run settled) and looks values up from. It never presses, decides
 or holds door state; a failure in it is logged and the door carries on with
@@ -261,14 +261,21 @@ What is timed follows from presses and edges alone, never from `ambiguous`
   window therefore never ends more than 0.8 s before the configured travel.
 - **Steady during a run.** Answers change only when the door has settled, or
   on restore.
-- The sensor flip points follow from the medians once there are 5 timings:
-  on at `median(opening) / travel_time`, off at
-  `1 - median(closing) / travel_time`. They feed the position bounds and the
-  model checkpoints only.
+- **One trip point.** With 5 timings in both directions, up and down being their
+  medians, the trip point is `50 % + 50 % x (up - down) / travel_time`. A timing
+  also holds the opener's start-up and the sensor's delay; taken as equal each
+  way, they cancel in that difference and are `(up + down - travel_time) / 2`
+  each, at most 3 s: more means that the travel time is too short, which the
+  residual then shows. The trip point stays within 1..99 %. A door that opens faster or slower than it closes shifts the result
+  only slightly (2 s in 14, at a trip point of 20 %: 1.4 points). The trip point
+  feeds the position bounds and the model checkpoints only, and the delay the
+  linear model of a run that starts with a press.
 
 Cover attributes: `self_tuning`, `travel_time` (in use),
-`travel_time_configured`, `sensor_on_seconds` / `sensor_off_seconds`
-(medians) and their `_samples` counts.
+`travel_time_configured`, `sensor_trip_pct` (in use),
+`sensor_trip_pct_configured`, `sensor_on_seconds` / `sensor_off_seconds`
+(medians) and their `_samples` counts. The options form shows the travel time
+and trip point in use below the configured ones.
 
 ### Tilt edges
 
@@ -305,7 +312,8 @@ with the sensor's reading there) and a run still inside its window are restored.
 The rest settles from the tilt sensor's first reading:
 
 - Back before the window of the run ends (a reload, a quick restart): the run
-  goes on and ends when it would have. It is not timed.
+  goes on and ends when it would have. It is not timed, and `position_estimate`
+  is empty until the sensor changes or the run ends.
 - Back later, not stopped partway: `last_operation` is taken from tilt (`on` →
   `up`, `off` → `down`). If that differs from what was restored, the door was
   moved while Home Assistant was down.

@@ -16,12 +16,10 @@ MAX_TRAVEL_TIME = 60.0
 # Sensor geometry metadata (percent open). The position sensor is binary;
 # a single trip point partitions the range: reads ON above it, OFF below
 # it. Tilt sensor: ~40. Reed contact on the sill: ~1 — its OFF genuinely
-# means closed. (Internals keep separate on/off thresholds for possible
-# future hysteresis; the config flow asks for one number.)
+# means closed.
 CONF_TRIP = "sensor_trip_pct"
 DEFAULT_TRIP = 40.0
-CONF_THRESHOLD_ON = "sensor_on_above_pct"  # legacy key, still honored
-CONF_THRESHOLD_OFF = "sensor_off_below_pct"  # legacy key, still honored
+CONF_THRESHOLD_ON = "sensor_on_above_pct"  # its key in older entries
 
 # Relay cannot physically cycle faster than this; presses closer together
 # than MIN_PRESS_INTERVAL are refused (not queued).
@@ -35,7 +33,7 @@ MIN_PRESS_INTERVAL = 1.0
 LATE_REVERSAL_WINDOW = 7.0
 
 # Continuous position model: at each sensor crossing the modeled percent is
-# compared against the configured threshold (the validity checkpoint). A
+# compared against the trip point (the validity checkpoint). A
 # residual within this many percent-points means the model is truthful;
 # either way the model resyncs to the checkpoint.
 MODEL_TOLERANCE = 15.0

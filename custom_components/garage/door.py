@@ -55,8 +55,7 @@ class GarageDoor:
         button_entity_id: str,
         tilt_entity_id: str,
         travel_time: float,
-        threshold_on: float = 40.0,
-        threshold_off: float = 60.0,
+        trip_point: float = 40.0,
         self_tuning: bool = True,
     ) -> None:
         self.hass = hass
@@ -66,12 +65,10 @@ class GarageDoor:
         self.tilt_entity_id = tilt_entity_id
         # The configured timing; self.tuning may answer differently (tuning.py).
         self._travel_time_config = float(travel_time)
-        # Percent-open flip points of the binary sensor (geometry metadata):
-        # reads ON above threshold_on while opening, OFF below threshold_off
-        # while closing. Tilt ~40/60; reed at the sill ~1/1.
-        self._threshold_on_config = float(threshold_on)
-        self._threshold_off_config = float(threshold_off)
-        self.tuning = Tuning(travel_time, threshold_on, threshold_off, self_tuning)
+        # Percent open where the binary sensor flips (geometry metadata): ON
+        # above, OFF below. Tilt ~40; reed at the sill ~1.
+        self._trip_point_config = float(trip_point)
+        self.tuning = Tuning(travel_time, trip_point, self_tuning)
 
         self.motion: str | None = None  # DIR_UP | DIR_DOWN | None
         self.last_operation: str | None = None
@@ -149,7 +146,7 @@ class GarageDoor:
             self.last_operation = DIR_UP if tilt_on else DIR_DOWN
         if self.door_position is None:
             self.door_position = "open" if tilt_on else "closed"
-        if self.modeled_position is None:
+        if self.modeled_position is None and not self.stopped_mid_travel:
             self.modeled_position = 100.0 if tilt_on else 0.0
 
     @callback
@@ -183,9 +180,7 @@ class GarageDoor:
             # Still in that run (a reload, a quick restart): take it up again.
             self.motion = self.last_operation = motion
             self._observe("run_untimed")
-            to_go = min(100.0, 100.0 * left / self.travel_time)
             self._run_tilt_crossed = False
-            self._model_run(start=to_go if motion == DIR_DOWN else 100.0 - to_go)
             self._arm_window(left)
             return
         if not stopped and door_position != "mid":
@@ -239,12 +234,8 @@ class GarageDoor:
         return self._lookup("travel_time", self._travel_time_config)
 
     @property
-    def threshold_on(self) -> float:
-        return self._lookup("threshold_on", self._threshold_on_config)
-
-    @property
-    def threshold_off(self) -> float:
-        return self._lookup("threshold_off", self._threshold_off_config)
+    def trip_point(self) -> float:
+        return self._lookup("trip_point", self._trip_point_config)
 
     # ------------------------------------------------------------ properties
 
@@ -298,10 +289,10 @@ class GarageDoor:
 
     @property
     def position_bounds(self) -> tuple[float, float] | None:
-        """Percent-open interval the current knowledge guarantees.
+        """Percent-open interval the door should be in, as exact as the trip point is.
 
-        From sensor geometry only, never timing. None while moving. The
-        sensor proves negatives: ON = at least partially open (not closed),
+        From where the sensor flips, not from this run's timing. None while
+        moving. The sensor proves negatives: ON = at least partially open (not closed),
         OFF = at least partially closed (not fully open).
         """
         if self.motion is not None or self._tilt is None:
@@ -312,15 +303,13 @@ class GarageDoor:
             return (100.0, 100.0)
         if self.door_position == "mid":
             if self._interrupted_direction == DIR_UP:
-                return (0.0, self.threshold_on)
-            return (self.threshold_off, 100.0)
-        if self.tilt_on:
-            return (min(self.threshold_on, self.threshold_off), 100.0)
-        return (0.0, max(self.threshold_on, self.threshold_off))
+                return (0.0, self.trip_point)
+            return (self.trip_point, 100.0)
+        return (self.trip_point, 100.0) if self.tilt_on else (0.0, self.trip_point)
 
     @property
     def position_estimate(self) -> float | None:
-        """Exact-percent linear model (reporting only)."""
+        """Percent open from the linear model (reporting only); None if not known."""
         cur = self._current_modeled()
         return None if cur is None else round(cur, 1)
 
@@ -333,11 +322,8 @@ class GarageDoor:
             or self._motion_started_mono is None
         ):
             return self.modeled_position
-        delta = (
-            100.0
-            * (time.monotonic() - self._motion_started_mono)
-            / self.travel_time
-        )
+        moving = max(0.0, time.monotonic() - self._motion_started_mono)
+        delta = 100.0 * moving / self.travel_time
         pos = (
             self._motion_from + delta
             if self.motion == DIR_UP
@@ -345,14 +331,15 @@ class GarageDoor:
         )
         return min(100.0, max(0.0, pos))
 
-    def _model_run(self, start: float | None = None) -> None:
-        """(Re)anchor the linear model for the current motion."""
+    def _model_run(self, start: float | None = None, delay: float = 0.0) -> None:
+        """(Re)anchor the linear model for the current motion, moving after delay.
+
+        From an unknown position it stays unknown until the sensor places it.
+        """
         cur = start if start is not None else self._current_modeled()
-        if cur is None:
-            cur = 0.0 if self.motion == DIR_UP else 100.0
         self.modeled_position = cur
         self._motion_from = cur
-        self._motion_started_mono = time.monotonic()
+        self._motion_started_mono = time.monotonic() + delay
 
     def _model_freeze(self, value: float | None = None) -> None:
         self.modeled_position = (
@@ -489,7 +476,7 @@ class GarageDoor:
             self.stopped_mid_travel = False
             self._run_tilt_crossed = False
             self.door_position = None
-            self._model_run()
+            self._model_run(delay=self._lookup("delay", 0.0))
         # Every press arms the SAME observation window: it times out travel
         # for a fresh run, and doubles as the stop-confirmation window for a
         # mid-travel press (silence = the stop was real).
@@ -535,17 +522,17 @@ class GarageDoor:
                 not rising and self.motion == DIR_DOWN
             ):
                 # Matching crossing = validity checkpoint: grade the linear
-                # model against the configured threshold, then resync to it.
+                # model against the trip point, then resync to it.
                 # (Linear travel: a consistent residual means travel_time is
                 # mis-set.) Window stays as armed by the press.
-                expected = self.threshold_on if rising else self.threshold_off
+                expected = self.trip_point
                 pre = self._current_modeled()
                 if pre is not None:
                     self.model_residual = round(pre - expected, 1)
                     if abs(self.model_residual) > MODEL_TOLERANCE:
                         _LOGGER.warning(
                             "%s: position model off by %.1f%% at a checkpoint "
-                            "— check travel_time/thresholds",
+                            "— check the travel time and trip point",
                             self.name,
                             self.model_residual,
                         )
@@ -553,14 +540,14 @@ class GarageDoor:
             elif rising:  # rising while closing: obstruction auto-reverse
                 self.motion = DIR_UP
                 self.last_operation = DIR_UP
-                self._model_run(start=self.threshold_on)
+                self._model_run(start=self.trip_point)
                 self._arm_window()
                 self._fire(EVENT_REVERSAL, spell_seconds=self.last_closed_spell)
                 _LOGGER.warning("%s: close auto-reversed (obstruction?)", self.name)
             else:  # falling while "opening": our direction model was wrong
                 self.motion = DIR_DOWN
                 self.last_operation = DIR_DOWN
-                self._model_run(start=self.threshold_off)
+                self._model_run(start=self.trip_point)
                 self._arm_window()
                 _LOGGER.warning(
                     "%s: sensor dropped while the model said opening — "
@@ -576,9 +563,7 @@ class GarageDoor:
             self.stopped_mid_travel = False
             self._run_tilt_crossed = True  # adopted mid-run: no mid claim
             self.door_position = None
-            self._model_run(
-                start=self.threshold_on if rising else self.threshold_off
-            )
+            self._model_run(start=self.trip_point)
             self._arm_window()
             if (
                 rising
@@ -618,6 +603,7 @@ class GarageDoor:
         direction = self.motion
         pre = self._current_modeled()
         self.motion = None
+        self._observe("run_settled")  # the position below is told in its new values
 
         if direction is not None and self._tilt is None:
             # Not one reading since the start: the first one says where it is.
@@ -635,7 +621,7 @@ class GarageDoor:
                 self._model_freeze(
                     None
                     if pre is None
-                    else min(pre, max(self.threshold_on, self.threshold_off))
+                    else min(pre, self.trip_point)
                 )
                 _LOGGER.warning(
                     "%s: open finished but sensor still reads closed — "
@@ -694,7 +680,6 @@ class GarageDoor:
                 self.door_position,
                 bounds,
             )
-        self._observe("run_settled")  # last: this run is judged on the values it ran on
         self._push()
 
     # ---------------------------------------------------------------- helpers

@@ -12,6 +12,8 @@ Run inside a HA container (or venv with `homeassistant` installed):
 """
 
 import asyncio
+import json
+import pathlib
 import sys
 import types
 
@@ -21,7 +23,7 @@ sys.path.insert(0, CC_PATH)
 import voluptuous as vol  # noqa: E402
 
 import garage.door as dm  # noqa: E402
-from garage import trip_points  # noqa: E402
+from garage import trip_point  # noqa: E402
 from garage.config_flow import GarageOptionsFlow  # noqa: E402
 from garage.const import (  # noqa: E402
     DIR_DOWN,
@@ -147,9 +149,9 @@ async def main():
     clock.t += 12.6
     fire_timers()  # the same window doubles as the stop confirmation
     ok(count(EVENT_STOPPED_MID_TRAVEL) == 1, "B5 stopped event at settle")
-    ok(d.door_position == "mid" and d.position_bounds == (60.0, 100.0),
-       "B6 confirmed mid 60..100 (sensor never dropped)")
-    ok(d.modeled_position == 60.0, "B7 estimate clamped into bounds")
+    ok(d.door_position == "mid" and d.position_bounds == (40.0, 100.0),
+       "B6 confirmed mid 40..100 (sensor never dropped)")
+    ok(abs(d.modeled_position - 58.3) < 0.1, "B7 estimate 58.3% within bounds")
     n = len(presses)
     await d.async_open()
     ok(len(presses) == n, "B8 open no-ops on sensor-on door (confidence != control)")
@@ -210,7 +212,7 @@ async def main():
     n = len(presses)
     clock.t += 6
     tilt(d, "off")
-    ok(d.model_residual == -10.0, "E4 falling checkpoint graded (50 vs 60)")
+    ok(d.model_residual == 10.0, "E4 falling checkpoint graded (50 vs 40)")
     clock.t += 2
     tilt(d, "on")  # flicker back mid-window = early reversal
     ok(d.motion == DIR_UP and count(EVENT_REVERSAL) == n_rev + 1, "E5 reversal")
@@ -437,9 +439,10 @@ async def main():
     await reopen()
     ok(not await slow_close() and o.is_closed and not o.ambiguous,
        "O4 tuned: the same close is now a clean close")
+    ok(abs(o.model_residual) <= 0.1, "O4b ... and the position model meets the sensor where it flips")
     ok(o.travel_time == 13.4, "O5 more evidence moves it further: 13.4 s")
-    ok(len(o.tuning.open_times) == 5 and o.threshold_on == 32.1 and o.threshold_off == 2.2,
-       "O6 sensor flip points follow from the measured times")
+    ok(len(o.tuning.open_times) == 5 and o.trip_point == 17.2 and o.tuning.delay == 2.0,
+       "O6 one trip point, and the delay, from openings and closes together")
     await o.async_open()
     press(o)
     clock.t += 2
@@ -468,8 +471,10 @@ async def main():
     off = dm.GarageDoor(hass, "e7", "Off", "switch.btn", "binary_sensor.tilt", 12,
                         self_tuning=False)
     off.restore(None, None, None, [4.3] * 6, [13.1] * 6)
-    ok(off.travel_time == 12 and off.threshold_on == 40 and off.threshold_off == 60,
+    ok(off.travel_time == 12 and off.trip_point == 40 and off.tuning.delay == 0,
        "P1 switched off: the configured values are used as set")
+    ok([d.tuning.summary()[k] for d in (o, off) for k in ("sensor_trip_pct", "sensor_trip_pct_configured")]
+       == [17.2, 40, 40, 40], "P1b the cover shows the trip point in use, tuned or as set")
     ok(off.tuning.summary()["sensor_off_samples"] == 6 and off.tuning.summary()["sensor_off_seconds"] == 13.1,
        "P2 ... while the evidence is still kept and shown")
 
@@ -588,9 +593,28 @@ async def main():
         r.restore(None, None, None, list(opens), list(closes))
         return r
 
-    r = tuned(12, [7.2] * 20)
-    ok(r.travel_time == 12 and r.threshold_off == 40.0,
-       "R1 a sensor that drops partway cannot shorten the travel, only place its own flip point")
+    r = tuned(12, [7.2] * 20, [5.4] * 20)
+    ok(r.travel_time == 12 and r.trip_point == 42.5,
+       "R1 a sensor that drops partway cannot shorten the travel, only place its trip point")
+    ok(tuned(12, [13.1] * 20).trip_point == tuned(12, [], [4.3] * 20).trip_point == 40,
+       "R1b one direction alone does not place it")
+    # a door of 14 s that trips at 20 %, with 1.5 s of delay in every timing
+    ok(abs(tuned(14, [1.5 + 0.8 * 14] * 20, [1.5 + 0.2 * 14] * 20).trip_point - 20) < 1,
+       "R1c the delay is not taken for travel")
+    ok(abs(tuned(14, [1.5 + 0.8 * 14] * 20, [1.5 + 0.2 * 12] * 20).trip_point - 20) < 2.5,
+       "R1d opening 2 s faster than closing hardly moves it")
+    ends = tuned(12, [17.0] * 6, [1.0] * 6).trip_point, tuned(12, [1.0] * 6, [17.0] * 6).trip_point
+    ok(ends == (1, 99), "R1e the sensor flips between the ends, never at one")
+    # a door of 20 s, set to 12: what does not fit is not all delay
+    S["binary_sensor.tilt"] = "off"
+    short = tuned(12, [10.0] * 20, [10.0] * 20)
+    short._tilt, short.last_operation, short.modeled_position = False, DIR_DOWN, 0.0
+    press(short)
+    clock.t += 10
+    tilt(short, "on")
+    ok(short.model_residual > 10, "R1f a travel time far too short still shows in the residual")
+    clock.t += short.travel_time
+    fire_timers()
     ok(tuned(5, [3.0] * 20).travel_time == 5, "R2 ... on a fast door too")
     ok(tuned(12, [9.7] * 5).travel_time == 11.2, "R3 one that drops near the floor still shortens it")
     ok(tuned(50, [54.0] * 5).travel_time == 53.1, "R4 a door slower than 40 s is tuned like any other")
@@ -716,8 +740,8 @@ async def main():
         return v
 
     v = await restarted((DIR_DOWN, True, "mid"), "on")
-    ok(v.door_position == "mid" and v.stopped_mid_travel and v.position_bounds == (60.0, 100.0),
-       "V1 stopped high: still mid, stopped, 60..100")
+    ok(v.door_position == "mid" and v.stopped_mid_travel and v.position_bounds == (40.0, 100.0),
+       "V1 stopped high: still mid, stopped, 40..100")
     v = await restarted((DIR_UP, True, "mid"), "off")
     ok(v.door_position == "mid" and v.stopped_mid_travel and v.position_bounds == (0.0, 40.0),
        "V2 stopped low: still mid, stopped, 0..40")
@@ -844,13 +868,16 @@ async def main():
     press(s)
     clock.t += 2
     v = await rebooted(s, "on")
-    ok(v.motion == DIR_DOWN and v.position_estimate is not None and 80 < v.position_estimate < 90, "Z1 the run goes on")
+    ok(v.motion == DIR_DOWN, "Z1 the run goes on")
+    ok(v.position_estimate is None, "Z1b where it is by now is not guessed")
     n = len(presses)
     await v.async_close()
     ok(len(presses) == n, "Z2 a close does not press a moving door")
     ok(round(timers[-1]["delay"], 1) == round(v.travel_time + 0.5 - 2, 1), "Z3 it ends when it would have")
     clock.t += 6
     tilt(v, "off")
+    ok(v.position_estimate == v.trip_point and v.model_residual is None,
+       "Z3b the sensor places it, and there was no estimate to grade")
     clock.t += 4.6
     fire_timers()
     ok(v.is_closed and v.door_position == "closed" and v.tuning.close_times == s.tuning.close_times,
@@ -899,6 +926,22 @@ async def main():
     await v.async_stop()
     ok(len(presses) == before + 1, "Y2 stop does not")
 
+    # AA) a stop is placed with the values it leaves in use
+    S["binary_sensor.tilt"] = "on"
+    t = tuned(14.5, [12.0] * 3 + [13.5] * 2, [4.3] * 5)
+    t._tilt, t.last_operation, t.modeled_position = True, DIR_UP, 100.0
+    trip = t.trip_point
+    press(t)
+    clock.t += 13.5
+    tilt(t, "off")
+    clock.t += 0.1
+    press(t)
+    clock.t += 15
+    fire_timers()
+    low, high = t.position_bounds
+    ok(t.trip_point != trip and low <= t.position_estimate <= high,
+       f"AA1 its close moved the trip point, and the estimate {t.position_estimate} is inside {low}..{high}")
+
     # X) settings: what is saved in the options is what the door uses
     def entry(options=None, unique_id="switch.btn", **data):
         return types.SimpleNamespace(
@@ -906,10 +949,10 @@ async def main():
             data={"button_switch": unique_id, "tilt_sensor": "binary_sensor.tilt", **data})
 
     legacy = {"sensor_on_above_pct": 35.0, "sensor_off_below_pct": 60.0}
-    ok(trip_points(entry(**legacy)) == (35.0, 60.0), "X1 an old entry keeps its two flip points")
-    ok(trip_points(entry({"sensor_trip_pct": 1.0}, **legacy)) == (1.0, 1.0),
-       "X2 a trip point saved in the options replaces them")
-    ok(trip_points(entry(sensor_trip_pct=25.0)) == (25.0, 25.0) and trip_points(entry()) == (40.0, 40.0),
+    ok(trip_point(entry(**legacy)) == 35.0, "X1 an old entry uses its opening flip point, as the form shows")
+    ok(trip_point(entry({"sensor_trip_pct": 1.0}, **legacy)) == 1.0,
+       "X2 a trip point saved in the options replaces it")
+    ok(trip_point(entry(sensor_trip_pct=25.0)) == 25.0 and trip_point(entry()) == 40.0,
        "X3 a new entry uses its trip point, or the default")
 
     entries = [entry(unique_id="switch.a", **legacy), entry(unique_id="switch.b")]
@@ -931,7 +974,20 @@ async def main():
 
     form = await Flow().async_step_init()
     shown = {str(k): k.default() for k in form["data_schema"].schema if k.default is not vol.UNDEFINED}
-    ok(shown["sensor_trip_pct"] == 35.0, "X4 the form shows the flip point in use")
+    ok(shown["sensor_trip_pct"] == 35.0, "X4 the form shows the flip point that is set")
+    ok(form["description_placeholders"]
+       == {"travel_time": "–", "trip_point": "–"},
+       "X4b ... and names nothing as in use while the door is not loaded")
+    entries[0].runtime_data = tuned(12, [13.1, 13.2] * 3, [4.2, 4.3] * 3)
+    in_use = (await Flow().async_step_init())["description_placeholders"]
+    del entries[0].runtime_data
+    ok(in_use == {"travel_time": "13.5", "trip_point": "17"},
+       "X4c ... or else what the door uses, here tuned")
+    texts = json.loads((pathlib.Path(CC_PATH) / "garage/strings.json").read_text())
+    helps = texts["options"]["step"]["init"]["data_description"]
+    filled = " ".join(helps.values()).format(**in_use)
+    ok("In use now: 13.5 s." in filled and "In use now: 17%." in filled,
+       "X4d the form's texts show them")
     new = {**shown, "button_switch": "switch.b"}
     form = await Flow().async_step_init(new)
     ok(form["type"] == "form" and form["errors"] == {"base": "already_configured"} and not updates,

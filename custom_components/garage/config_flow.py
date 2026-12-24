@@ -151,6 +151,17 @@ class GarageOptionsFlow(OptionsFlow):
             CONF_TRIP: opt(CONF_TRIP, opt(CONF_THRESHOLD_ON, DEFAULT_TRIP)),
             CONF_SELF_TUNING: opt(CONF_SELF_TUNING, True),
         }
+        door = getattr(entry, "runtime_data", None)  # None: not loaded, none in use
+
+        def in_use(name: str) -> str:
+            return "–" if door is None else f"{getattr(door, name):g}"
+
         return self.async_show_form(
-            step_id="init", data_schema=_schema(defaults), errors=errors
+            step_id="init",
+            data_schema=_schema(defaults),
+            errors=errors,
+            description_placeholders={
+                "travel_time": in_use("travel_time"),
+                "trip_point": in_use("trip_point"),
+            },
         )

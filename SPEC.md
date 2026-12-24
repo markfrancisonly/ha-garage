@@ -71,6 +71,10 @@ them is a bug regardless of what else works:
 Unique id = button switch entity id (a relay drives exactly one door); it
 follows a relay changed in the options, and another door's relay is refused.
 Options flow allows changing all fields except name; changes reload the entry.
+It shows the travel time and trip point in use, so there is one number for each.
+Saved unchanged with self-tuning on, the setting it tunes from stays; with
+self-tuning off, the shown numbers become the setting. A changed number becomes
+the setting and clears the timings, so the door uses it until five new ones.
 Older entries hold `sensor_on_above_pct` and `sensor_off_below_pct` instead; the
 first is their trip point.
 
@@ -266,16 +270,15 @@ What is timed follows from presses and edges alone, never from `ambiguous`
   also holds the opener's start-up and the sensor's delay; taken as equal each
   way, they cancel in that difference and are `(up + down - travel_time) / 2`
   each, at most 3 s: more means that the travel time is too short, which the
-  residual then shows. The trip point stays within 1..99 %. A door that opens faster or slower than it closes shifts the result
-  only slightly (2 s in 14, at a trip point of 20 %: 1.4 points). The trip point
-  feeds the position bounds and the model checkpoints only, and the delay the
-  linear model of a run that starts with a press.
+  residual then shows. The trip point stays within 1..99 %. A door that opens
+  faster or slower than it closes shifts the result only slightly (2 s in 14, at
+  a trip point of 20 %: 1.4 points). The trip point feeds the position bounds and
+  the model checkpoints only, and the delay the linear model of a run that starts
+  with a press.
 
-Cover attributes: `self_tuning`, `travel_time` (in use),
-`travel_time_configured`, `sensor_trip_pct` (in use),
-`sensor_trip_pct_configured`, `sensor_on_seconds` / `sensor_off_seconds`
-(medians) and their `_samples` counts. The options form shows the travel time
-and trip point in use below the configured ones.
+Cover attributes: `self_tuning`, `travel_time` and `sensor_trip_pct` (in use),
+`sensor_on_seconds` / `sensor_off_seconds` (medians) and their `_samples`
+counts.
 
 ### Tilt edges
 

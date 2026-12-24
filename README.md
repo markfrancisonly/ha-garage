@@ -71,11 +71,11 @@ Garage times each run, from the press until the sensor changes, and corrects two
   is one trip point for both directions. Each timing also contains the delays of the opener and the
   sensor; comparing openings with closes takes them out.
 
-The door's settings show the values in use now below yours. To use your own values exactly, switch
-self-tuning off there; the door is still timed.
+The door's settings always show the numbers Garage uses, and how many runs it has timed so far. If you
+change a number, Garage uses yours and starts timing again. If you switch self-tuning off, the numbers
+stay as they are.
 
-The cover's attributes show the same: `travel_time` and `sensor_trip_pct` are in use,
-`travel_time_configured` and `sensor_trip_pct_configured` are your settings. `sensor_on_seconds` and
+The cover has them as `travel_time` and `sensor_trip_pct`. `sensor_on_seconds` and
 `sensor_off_seconds` are the typical times of an opening and a close, and `sensor_on_samples` and
 `sensor_off_samples` how many were timed, up to 20.
 

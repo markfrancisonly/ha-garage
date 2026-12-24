@@ -165,9 +165,7 @@ class Tuning:
         return {
             "self_tuning": self.enabled,
             "travel_time": self.travel_time,
-            "travel_time_configured": self.configured_travel_time,
             "sensor_trip_pct": self.trip_point,
-            "sensor_trip_pct_configured": self.configured_trip_point,
             "sensor_on_seconds": _median(self.open_times),
             "sensor_on_samples": len(self.open_times),
             "sensor_off_seconds": _median(self.close_times),
@@ -181,6 +179,11 @@ class Tuning:
             "open_times": list(self.open_times),
             "close_times": list(self.close_times),
         }
+
+    def forget(self) -> None:
+        """Start over from the setting."""
+        self.open_times, self.close_times = [], []
+        self._refresh()
 
     def restore(self, open_times: Any = None, close_times: Any = None) -> None:
         self.open_times = _times(open_times, self._longest) or self.open_times

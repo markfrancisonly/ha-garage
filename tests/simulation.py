@@ -473,8 +473,8 @@ async def main():
     off.restore(None, None, None, [4.3] * 6, [13.1] * 6)
     ok(off.travel_time == 12 and off.trip_point == 40 and off.tuning.delay == 0,
        "P1 switched off: the configured values are used as set")
-    ok([d.tuning.summary()[k] for d in (o, off) for k in ("sensor_trip_pct", "sensor_trip_pct_configured")]
-       == [17.2, 40, 40, 40], "P1b the cover shows the trip point in use, tuned or as set")
+    ok([d.tuning.summary()["sensor_trip_pct"] for d in (o, off)] == [17.2, 40],
+       "P1b the cover shows the trip point in use, tuned or as set")
     ok(off.tuning.summary()["sensor_off_samples"] == 6 and off.tuning.summary()["sensor_off_seconds"] == 13.1,
        "P2 ... while the evidence is still kept and shown")
 
@@ -955,7 +955,7 @@ async def main():
     ok(trip_point(entry(sensor_trip_pct=25.0)) == 25.0 and trip_point(entry()) == 40.0,
        "X3 a new entry uses its trip point, or the default")
 
-    entries = [entry(unique_id="switch.a", **legacy), entry(unique_id="switch.b")]
+    entries = [entry(unique_id="switch.a", travel_time=12, **legacy), entry(unique_id="switch.b")]
     updates = []
 
     class Entries:
@@ -975,19 +975,44 @@ async def main():
     form = await Flow().async_step_init()
     shown = {str(k): k.default() for k in form["data_schema"].schema if k.default is not vol.UNDEFINED}
     ok(shown["sensor_trip_pct"] == 35.0, "X4 the form shows the flip point that is set")
-    ok(form["description_placeholders"]
-       == {"travel_time": "–", "trip_point": "–"},
-       "X4b ... and names nothing as in use while the door is not loaded")
-    entries[0].runtime_data = tuned(12, [13.1, 13.2] * 3, [4.2, 4.3] * 3)
-    in_use = (await Flow().async_step_init())["description_placeholders"]
+    ok(form["description_placeholders"] == {"openings": "–", "closes": "–"},
+       "X4b ... and claims no timings while the door is not loaded")
+
+    # one number per setting: the one in use
+    def fields(form):
+        return {str(k): k.default() for k in form["data_schema"].schema if k.default is not vol.UNDEFINED}
+
+    async def save(**changes):
+        """Open the form of a tuned door, change something and save it."""
+        door = entries[0].runtime_data = tuned(12, [13.1, 13.2] * 3, [4.2, 4.3] * 3)
+        flow = Flow()
+        shown = fields(await flow.async_step_init())
+        saved = (await flow.async_step_init({**shown, **changes}))["data"]
+        del entries[0].runtime_data
+        entries[0].options = {}
+        updates.clear()
+        return door, shown, (saved["travel_time"], saved["sensor_trip_pct"])
+
+    door, shown_tuned, saved = await save()
+    ok((shown_tuned["travel_time"], shown_tuned["sensor_trip_pct"]) == (13.5, 17.0) == (door.travel_time, door.trip_point),
+       "X8 a tuned door shows the numbers it uses")
+    ok(saved == (12, 35.0) and len(door.tuning.close_times) == 6,
+       "X8b saving them unchanged changes nothing: same setting, same timings")
+    door, _, saved = await save(self_tuning=False)
+    ok(saved == (13.5, 17.0), "X9 switching self-tuning off keeps the numbers that were shown")
+    door, _, saved = await save(sensor_trip_pct=30.0)
+    ok(saved == (13.5, 30.0) and door.memory()["open_times"] == door.memory()["close_times"] == [],
+       "X10 a changed number is the new setting, and timing starts over")
+    again = dm.GarageDoor(hass, "e11", "Again", "switch.btn", "binary_sensor.tilt", *saved)
+    again.restore(**door.memory())
+    ok((again.travel_time, again.trip_point) == saved, "X10b ... so the door uses what was saved")
+    entries[0].runtime_data = tuned(12, [13.1] * 5, [4.2] * 3)
+    counts = (await Flow().async_step_init())["description_placeholders"]
     del entries[0].runtime_data
-    ok(in_use == {"travel_time": "13.5", "trip_point": "17"},
-       "X4c ... or else what the door uses, here tuned")
     texts = json.loads((pathlib.Path(CC_PATH) / "garage/strings.json").read_text())
     helps = texts["options"]["step"]["init"]["data_description"]
-    filled = " ".join(helps.values()).format(**in_use)
-    ok("In use now: 13.5 s." in filled and "In use now: 17%." in filled,
-       "X4d the form's texts show them")
+    ok("3 of 5 openings and 5 of 5 closes" in " ".join(helps.values()).format(**counts),
+       "X11 while self-tuning is not done, the form says how far it is")
     new = {**shown, "button_switch": "switch.b"}
     form = await Flow().async_step_init(new)
     ok(form["type"] == "form" and form["errors"] == {"base": "already_configured"} and not updates,

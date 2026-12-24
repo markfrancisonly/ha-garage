@@ -2,51 +2,56 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add a garage door",
-        "description": "One entry models one door: a momentary relay wired to the opener's wall button, observed by a tilt sensor.",
+        "title": "Set up a garage door",
+        "description": "Choose the switch and sensor for one garage door.",
         "data": {
-          "name": "Name",
-          "button_switch": "Button relay (momentary switch)",
-          "tilt_sensor": "Position sensor (on = open side)",
-          "travel_time": "Travel time",
-          "sensor_trip_pct": "Sensor trip point (% open)",
-          "self_tuning": "Self-tuning"
+          "name": "Door name",
+          "button_switch": "Opener switch",
+          "tilt_sensor": "Position sensor",
+          "travel_time": "Door travel time",
+          "sensor_trip_pct": "Sensor trip point",
+          "self_tuning": "Automatic tuning"
         },
         "data_description": {
-          "sensor_trip_pct": "How far open the door is when the sensor changes: about 40 for a tilt sensor, about 1 for a reed contact on the sill.",
-          "self_tuning": "On: Garage corrects both numbers from the door's own runs, after five openings and five closes. Off: both stay as you set them.",
-          "travel_time": "Seconds for a full opening or closing."
+          "button_switch": "Use the switch wired to the wall button. It should turn on briefly, then turn itself off.",
+          "tilt_sensor": "Choose a binary sensor that turns on above the trip point and off below it.",
+          "travel_time": "Time in seconds for the door to open or close all the way.",
+          "sensor_trip_pct": "How far open the door is when the sensor turns on or off. Try 40% for a tilt sensor or 1% for a reed switch at floor level.",
+          "self_tuning": "Garage can increase the travel time after 5 timed closes. It also needs 5 timed openings to adjust the trip point. Turn this off to keep the values you enter."
         }
       }
     },
     "error": {
-      "same_entity": "The relay and the position sensor must be different entities."
+      "same_entity": "Choose separate entities for the opener switch and the position sensor."
     },
     "abort": {
-      "already_configured": "A door is already configured for this relay."
+      "already_configured": "This switch is already set up for a garage door."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Garage door settings",
+        "title": "Edit garage door settings",
+        "description": "Garage uses the values shown here. If you change the switch, sensor, travel time, or trip point, it starts timing from scratch.",
         "data": {
-          "button_switch": "Button relay (momentary switch)",
-          "tilt_sensor": "Position sensor (on = open side)",
-          "travel_time": "Travel time",
-          "sensor_trip_pct": "Sensor trip point (% open)",
-          "self_tuning": "Self-tuning"
+          "button_switch": "Opener switch",
+          "tilt_sensor": "Position sensor",
+          "travel_time": "Door travel time",
+          "sensor_trip_pct": "Sensor trip point",
+          "self_tuning": "Automatic tuning"
         },
         "data_description": {
-          "sensor_trip_pct": "How far open the door is when the sensor changes: about 40 for a tilt sensor, about 1 for a reed contact on the sill.",
-          "self_tuning": "On: Garage corrects both numbers from the door's own runs. Timed so far: {openings} of 5 openings and {closes} of 5 closes. If you change a number, Garage uses it and starts timing again. Off: both stay as they are.",
-          "travel_time": "Seconds for a full opening or closing."
+          "button_switch": "Use the switch wired to the wall button. It should turn on briefly, then turn itself off.",
+          "tilt_sensor": "Choose a binary sensor that turns on above the trip point and off below it.",
+          "travel_time": "Time in seconds for the door to open or close all the way.",
+          "sensor_trip_pct": "How far open the door is when the sensor turns on or off. Try 40% for a tilt sensor or 1% for a reed switch at floor level.",
+          "self_tuning": "Garage has timed {openings} of 5 openings and {closes} of 5 closes. Turn this off to keep the values shown above."
         }
       }
     },
     "error": {
-      "same_entity": "The relay and the position sensor must be different entities.",
-      "already_configured": "A door is already configured for this relay."
+      "same_entity": "Choose separate entities for the opener switch and the position sensor.",
+      "already_configured": "Another garage door uses this switch. Choose a different switch."
     }
   },
   "entity": {
@@ -66,8 +71,8 @@
   },
   "services": {
     "press": {
-      "name": "Press",
-      "description": "Press the door's button once — wall-button semantics: stops the door if moving, otherwise reverses the last operation."
+      "name": "Press wall button",
+      "description": "Presses the wall button once. A moving door stops. A stopped door goes back the way it came."
     }
   }
 }

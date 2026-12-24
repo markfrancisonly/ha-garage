@@ -120,7 +120,7 @@ class GarageOptionsFlow(OptionsFlow):
     """Adjust a door; the entry reloads on save.
 
     The form shows the travel time and trip point the door uses, and uses what is
-    saved: a changed number replaces the setting and starts self-tuning over.
+    saved. The timings belong to these settings: changing one starts them over.
     """
 
     _shown: dict[str, float] | None = None
@@ -145,6 +145,11 @@ class GarageOptionsFlow(OptionsFlow):
                 CONF_TRAVEL_TIME: door.travel_time,
                 CONF_TRIP: door.trip_point,
             }
+        current = {
+            CONF_BUTTON: opt(CONF_BUTTON),
+            CONF_TILT: opt(CONF_TILT),
+            **self._shown,
+        }
         if user_input is not None:
             button = user_input[CONF_BUTTON]
             owner = self.hass.config_entries.async_entry_for_domain_unique_id(
@@ -155,7 +160,7 @@ class GarageOptionsFlow(OptionsFlow):
             elif owner is not None and owner.entry_id != entry.entry_id:
                 errors["base"] = "already_configured"
             else:
-                if any(user_input[key] != self._shown[key] for key in numbers):
+                if any(user_input[key] != value for key, value in current.items()):
                     if door is not None:
                         door.tuning.forget()
                 elif user_input[CONF_SELF_TUNING]:
@@ -177,12 +182,7 @@ class GarageOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=_schema(
                 user_input
-                or {
-                    CONF_BUTTON: opt(CONF_BUTTON),
-                    CONF_TILT: opt(CONF_TILT),
-                    **self._shown,
-                    CONF_SELF_TUNING: opt(CONF_SELF_TUNING, True),
-                }
+                or {**current, CONF_SELF_TUNING: opt(CONF_SELF_TUNING, True)}
             ),
             errors=errors,
             description_placeholders={

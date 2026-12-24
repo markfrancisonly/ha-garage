@@ -13,13 +13,18 @@ never presses the button on its own, and says so when it isn't sure of the posit
 1. In HACS, add this repository as a custom repository of the type **Integration** and download
    **Garage**. Or copy `custom_components/garage/` into `<config>/custom_components/`.
 2. Restart Home Assistant and go to **Settings → Devices & services → Add integration → Garage**.
-3. Fill in the form:
-   - **Button relay**: the momentary switch wired to the opener.
-   - **Position sensor**: a binary sensor that is on when the door is open.
-   - **Travel time**: seconds for a full opening or closing, 5 to 60. Default: 15.
-   - **Sensor trip point**: how far the door is open when the sensor changes, in percent. About 40 for
-     a tilt sensor, about 1 for a reed contact on the sill.
-   - **Self-tuning**: on by default. See [Self-tuning](#self-tuning).
+3. Set up one garage door at a time.
+   - Under **Door name**, enter a name such as *Left garage door*.
+   - For **Opener switch**, select the switch wired to the wall button. It must turn itself off
+     after a brief pulse.
+   - For **Position sensor**, select a binary sensor that turns on above the trip point and off
+     below it.
+   - Set **Door travel time** to the number of seconds it takes to open or close the door all the
+     way. The default is 15 seconds.
+   - For **Sensor trip point**, enter how far open the door is when the sensor changes state.
+     Try the default of 40% for a tilt sensor or 1% for a reed switch at floor level.
+   - Leave [**Automatic tuning**](#automatic-tuning) on to let Garage adjust both values as you
+     use the door.
 
 ## Controls
 
@@ -60,24 +65,35 @@ The cover also has these attributes:
 - `last_operation` and `predicted_press_direction`: what the opener did last, and which way the next
   press will move the door.
 
-## Self-tuning
+## Automatic tuning
 
-Garage times each run, from the press until the sensor changes, and corrects two of your settings:
+Garage measures how long it takes the position sensor to change after the opener switch turns on.
+It keeps the last 20 timings in each direction.
 
-- **Travel time**, after five closes. It moves gradually from your setting to what the door really
-  needs, and stays a little long on purpose. If the sensor changes well before the door reaches the
-  floor, your setting is kept.
-- **Sensor trip point**, after five openings and five closes. The sensor is fixed to the door, so there
-  is one trip point for both directions. Each timing also contains the delays of the opener and the
-  sensor; comparing openings with closes takes them out.
+Set **Door travel time** to the time it takes the door to open or close fully (5 to 60 seconds).
+Garage can allow more time, up to 60 seconds. As it records new timings, the travel time can
+come back down, but never below the value you entered.
 
-The door's settings always show the numbers Garage uses, and how many runs it has timed so far. If you
-change a number, Garage uses yours and starts timing again. If you switch self-tuning off, the numbers
-stay as they are.
+- After 5 timed closes, Garage sets aside the slowest close and adds 1 second to the longest
+  of the remaining times. If several closes take more than 25% longer than the median, Garage
+  can set aside up to 1 in 5 closes in total.
+- After 5 timed openings and 5 timed closes, Garage also uses the median time in each direction
+  to check whether the door needs more time. The difference between the two medians gives Garage
+  an estimate of the **Sensor trip point**. Any delay common to both directions cancels out.
+  Garage uses the same estimate, between 1% and 99%, for opening and closing.
 
-The cover has them as `travel_time` and `sensor_trip_pct`. `sensor_on_seconds` and
-`sensor_off_seconds` are the typical times of an opening and a close, and `sensor_on_samples` and
-`sensor_off_samples` how many were timed, up to 20.
+Open the door's settings to see the current values and the count in each direction, up to 5.
+You can save changes even if the counts show dashes. Changing the switch, sensor, travel time,
+or trip point starts timing from scratch. To keep the values shown, turn off **Automatic tuning**.
+Garage will still record timings.
+
+On the cover, `self_tuning` tells you whether automatic tuning is on. The current values are
+`travel_time` and `sensor_trip_pct`. You can also check the timings behind them.
+
+| Direction | Median time to the sensor change | Timings saved |
+| --- | --- | --- |
+| Opening | `sensor_on_seconds` | `sensor_on_samples` |
+| Closing | `sensor_off_seconds` | `sensor_off_samples` |
 
 ## Events
 

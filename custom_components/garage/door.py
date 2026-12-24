@@ -29,6 +29,7 @@ from .const import (
     EVENT_REVERSAL,
     EVENT_STOPPED_MID_TRAVEL,
     LATE_REVERSAL_WINDOW,
+    MAX_TRAVEL_TIME,
     MIN_PRESS_INTERVAL,
     MODEL_TOLERANCE,
     SIGNAL_UPDATE,
@@ -69,6 +70,13 @@ class GarageDoor:
         # above, OFF below. Tilt ~40; reed at the sill ~1.
         self._trip_point_config = float(trip_point)
         self.tuning = Tuning(travel_time, trip_point, self_tuning)
+        # Timings belong to these settings; kept with them across restarts.
+        self._timed_with = [
+            button_entity_id,
+            tilt_entity_id,
+            self._travel_time_config,
+            self._trip_point_config,
+        ]
 
         self.motion: str | None = None  # DIR_UP | DIR_DOWN | None
         self.last_operation: str | None = None
@@ -168,26 +176,31 @@ class GarageDoor:
         stopped_at: bool | None = None,
         motion: str | None = None,
         window_ends: float | None = None,
+        timed_with: list[Any] | None = None,
     ) -> None:
         """Apply state restored by the cover entity (called before setup)."""
-        self._observe("restore", open_times, close_times)
+        if timed_with in (None, self._timed_with):  # None: stored before it was kept
+            self._observe("restore", open_times, close_times)
         if last_operation in (DIR_UP, DIR_DOWN):
             self.last_operation = last_operation
         if ambiguous is not None:
             self.ambiguous = bool(ambiguous)
-        left = window_ends - time.time() if window_ends is not None else 0
-        if motion in (DIR_UP, DIR_DOWN) and 0 < left <= self.travel_time + 0.5:
-            # Still in that run (a reload, a quick restart): take it up again.
+        left = window_ends - time.time() if type(window_ends) in (int, float) else 0
+        if motion in (DIR_UP, DIR_DOWN) and 0 < left <= MAX_TRAVEL_TIME + 0.5:
+            # Still in that run (a reload, a quick restart): take it up again. It
+            # ends when it would have, also if the travel time differs by now.
             self.motion = self.last_operation = motion
             self._observe("run_untimed")
             self._run_tilt_crossed = False
             self._arm_window(left)
             return
-        if not stopped and door_position != "mid":
+        if self.last_operation is None or (
+            stopped is not True and door_position != "mid"
+        ):
             return
         # A press stopped the last operation. That and a confirmed "mid" survive
         # restarts; endpoints re-derive from the sensor at setup.
-        self._stopped_at = stopped_at
+        self._stopped_at = stopped_at if isinstance(stopped_at, bool) else None
         self.stopped_mid_travel = True
         self._interrupted_direction = self.last_operation
         self._observe("run_stopped")
@@ -204,6 +217,7 @@ class GarageDoor:
             "stopped_at": self._stopped_at if self._tilt is None else self._tilt,
             "motion": self.motion,
             "window_ends": self._window_ends,
+            "timed_with": self._timed_with,
             **(self._observe("memory") or {}),
         }
 

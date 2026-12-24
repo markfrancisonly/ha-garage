@@ -73,8 +73,9 @@ follows a relay changed in the options, and another door's relay is refused.
 Options flow allows changing all fields except name; changes reload the entry.
 It shows the travel time and trip point in use, so there is one number for each.
 Saved unchanged with self-tuning on, the setting it tunes from stays; with
-self-tuning off, the shown numbers become the setting. A changed number becomes
-the setting and clears the timings, so the door uses it until five new ones.
+self-tuning off, the shown numbers become the setting. Changing a number, the
+relay or the sensor makes the shown numbers the setting and clears the timings,
+which belonged to the old ones: the door uses them until five new ones.
 Older entries hold `sensor_on_above_pct` and `sensor_off_below_pct` instead; the
 first is their trip point.
 
@@ -249,28 +250,30 @@ What is timed follows from presses and edges alone, never from `ambiguous`
 
 - **Minimum evidence.** Nothing is tuned on fewer than 5 timings in that
   direction.
-- **The configured value is a weight and the starting point.** From 5
-  timings on, `travel_time` in use = the configured value counted as 3
-  samples, averaged with each timed close counted as one. It moves only as
-  far as the evidence outweighs the setting, in either direction; at 20
-  timings the setting still holds 13 %.
-- **It errs long.** What the closes say is their slowest, setting aside the
-  single slowest (one freak timing changes nothing), plus 1 s. Too long only
-  confirms "closed" a little later; too short reads a good close as a
-  reversal.
-- **A partway sensor does not shorten it.** A close proves the travel is at
-  least that long, not that it is no longer: a tilt sensor can drop halfway
-  down. Closes shorten the travel only if the slowest trusted one is within
-  2.5 s (and within 25 %) of the configured travel; otherwise that stands. The
-  window therefore never ends more than 0.8 s before the configured travel.
+- **The travel time in use is the longest of three**, rounded up to 0.1 s and at
+  most 60 s:
+  - the configured travel time;
+  - the slowest close plus 1 s. The single slowest is set aside, and up to one in
+    five if they take more than 1.25 times the median: a late edge after a press
+    that did nothing, for example;
+  - `up + down - min(3 s, up, down)`, with 5 timings in both directions, up and
+    down being their medians: together they hold one full travel and two delays,
+    and no start-up or sensor delay is longer than 3 s.
+- **It never shortens.** A close proves the travel is at least that long, not that
+  it is no longer: a tilt sensor can drop halfway down. Too long only confirms
+  "closed" a little later; too short reads a good close as a reversal.
+- **Timings belong to the settings they were taken with** (relay, sensor, travel
+  time, trip point), stored beside them. With other settings they are dropped.
+- **Damaged memory.** Stored timings that are no numbers, or not between 0.1 s
+  and 1.5 configured travels, are dropped. With fewer than 5 left the door runs
+  on its settings.
 - **Steady during a run.** Answers change only when the door has settled, or
   on restore.
 - **One trip point.** With 5 timings in both directions, up and down being their
   medians, the trip point is `50 % + 50 % x (up - down) / travel_time`. A timing
   also holds the opener's start-up and the sensor's delay; taken as equal each
   way, they cancel in that difference and are `(up + down - travel_time) / 2`
-  each, at most 3 s: more means that the travel time is too short, which the
-  residual then shows. The trip point stays within 1..99 %. A door that opens
+  each, at most 3 s. The trip point stays within 1..99 %. A door that opens
   faster or slower than it closes shifts the result only slightly (2 s in 14, at
   a trip point of 20 %: 1.4 points). The trip point feeds the position bounds and
   the model checkpoints only, and the delay the linear model of a run that starts

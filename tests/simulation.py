@@ -22,9 +22,13 @@ sys.path.insert(0, CC_PATH)
 
 import voluptuous as vol  # noqa: E402
 
+import garage.cover as cm  # noqa: E402
 import garage.door as dm  # noqa: E402
+import garage.sensor as sm  # noqa: E402
 from garage import trip_point  # noqa: E402
 from garage.config_flow import GarageOptionsFlow  # noqa: E402
+from garage.cover import GarageCover  # noqa: E402
+from garage.sensor import GaragePressGapSensor  # noqa: E402
 from garage.const import (  # noqa: E402
     DIR_DOWN,
     DIR_UP,
@@ -433,15 +437,15 @@ async def main():
     ok(all(misread) and len(o.tuning.close_times) == 4 and o.travel_time == 12,
        "O1 four samples tune nothing: the setting stands")
     misread.append(await slow_close())
-    ok(o.tuning.close_times == [13.1] * 5 and o.travel_time == 13.3,
-       "O2 five samples: the setting (weight 3) against 5 x 14.1 gives 13.3 s")
+    ok(o.tuning.close_times == [13.1] * 5 and o.travel_time == 14.1,
+       "O2 five samples: 13.1 s and a second to spare")
     ok(o.is_closed, "O3 settled closed")
     await reopen()
     ok(not await slow_close() and o.is_closed and not o.ambiguous,
        "O4 tuned: the same close is now a clean close")
     ok(abs(o.model_residual) <= 0.1, "O4b ... and the position model meets the sensor where it flips")
-    ok(o.travel_time == 13.4, "O5 more evidence moves it further: 13.4 s")
-    ok(len(o.tuning.open_times) == 5 and o.trip_point == 17.2 and o.tuning.delay == 2.0,
+    ok(len(o.tuning.open_times) == 5 and o.travel_time == 14.4 and o.trip_point == 19.4
+       and o.tuning.delay == 1.5,
        "O6 one trip point, and the delay, from openings and closes together")
     await o.async_open()
     press(o)
@@ -460,11 +464,11 @@ async def main():
     fast.restore(None, None, None, [], [9.7] * 4)
     ok(fast.travel_time == 12, "O9 four fast closes: the setting stands")
     fast.restore(None, None, None, [], [9.7] * 5)
-    ok(fast.travel_time == 11.2, "O10 five: evidence shortens it too, to 11.2 s")
+    ok(fast.travel_time == 12, "O10 ... and after five: it is never shortened")
     fast.restore(None, None, None, [], [9.7] * 4 + [17.0])
-    ok(fast.travel_time == 11.2, "O11 one freak timing changes nothing")
+    ok(fast.travel_time == 12, "O11 one freak timing changes nothing")
     fast.restore(None, None, None, [], [12.8, 13.0, 13.1, 13.2, 13.3, 13.9])
-    ok(fast.travel_time == 13.5 and fast.travel_time + 0.5 > 13.9,
+    ok(fast.travel_time == 14.3 and fast.travel_time + 0.5 > 13.9,
        "O12 it errs long: the window still covers the slowest close seen")
 
     # P) self-tuning is optional and outside the operation
@@ -473,7 +477,7 @@ async def main():
     off.restore(None, None, None, [4.3] * 6, [13.1] * 6)
     ok(off.travel_time == 12 and off.trip_point == 40 and off.tuning.delay == 0,
        "P1 switched off: the configured values are used as set")
-    ok([d.tuning.summary()["sensor_trip_pct"] for d in (o, off)] == [17.2, 40],
+    ok([d.tuning.summary()["sensor_trip_pct"] for d in (o, off)] == [19.4, 40],
        "P1b the cover shows the trip point in use, tuned or as set")
     ok(off.tuning.summary()["sensor_off_samples"] == 6 and off.tuning.summary()["sensor_off_seconds"] == 13.1,
        "P2 ... while the evidence is still kept and shown")
@@ -604,27 +608,90 @@ async def main():
     ok(abs(tuned(14, [1.5 + 0.8 * 14] * 20, [1.5 + 0.2 * 12] * 20).trip_point - 20) < 2.5,
        "R1d opening 2 s faster than closing hardly moves it")
     ends = tuned(12, [17.0] * 6, [1.0] * 6).trip_point, tuned(12, [1.0] * 6, [17.0] * 6).trip_point
-    ok(ends == (1, 99), "R1e the sensor flips between the ends, never at one")
-    # a door of 20 s, set to 12: what does not fit is not all delay
-    S["binary_sensor.tilt"] = "off"
-    short = tuned(12, [10.0] * 20, [10.0] * 20)
-    short._tilt, short.last_operation, short.modeled_position = False, DIR_DOWN, 0.0
-    press(short)
-    clock.t += 10
-    tilt(short, "on")
-    ok(short.model_residual > 10, "R1f a travel time far too short still shows in the residual")
-    clock.t += short.travel_time
-    fire_timers()
+    ok(ends == (5.6, 97.1), "R1e the sensor flips between the ends, never at one")
+    # a door of 20 s, set to 12: at most 3 s of each timing is not travel
+    short = tuned(12, [11.0] * 20, [11.0] * 20)
+    ok((short.travel_time, short.trip_point, short.tuning.delay) == (19, 50, 1.5),
+       "R1f openings and closes together prove a shortest travel time")
+    ok(tuned(15, [14.0] * 20, [0.7] * 20).trip_point < 7,
+       "R1g a contact at the floor is timed too, under a second after the press")
     ok(tuned(5, [3.0] * 20).travel_time == 5, "R2 ... on a fast door too")
-    ok(tuned(12, [9.7] * 5).travel_time == 11.2, "R3 one that drops near the floor still shortens it")
-    ok(tuned(50, [54.0] * 5).travel_time == 53.1, "R4 a door slower than 40 s is tuned like any other")
+    ok(tuned(15, [11.0] * 6, [10.2] * 3 + [10.3] * 3).travel_time == 18.3,
+       "R3 what the timings prove is rounded up, never down")
+    ok(tuned(50, [54.0] * 5).travel_time == 55, "R4 a door slower than 40 s is tuned like any other")
     ok(tuned(12, [9.0] * 20).travel_time == 12 and tuned(50, [41.0] * 20).travel_time == 50,
        "R5 a drop well before the set travel does not shorten it, on a slow door either")
-    early = max(round(c - tuned(c, [s / 10] * 20).travel_time - 0.5, 2)
-                for c in (5, 8, 12, 14.5, 30, 60) for s in range(10, c * 10 if c != 14.5 else 145))
-    ok(early <= 0.8, f"R6 whatever the closes say, the window ends at most 0.8 s before the set travel ({early:.1f})")
+    ok(all(max(c, s / 10) <= tuned(c, [s / 10] * n, [o] * n).travel_time <= 60
+           for c in (5, 8, 12, 14.5, 30, 60) for n in (5, 20) for o in (0.5, 4.0)
+           for s in range(1, int(min(60, 1.5 * c) * 10))),
+       "R6 whatever the closes say, it is never shorter than the setting or than those closes")
     ok(tuned(12, [9.0, 9.0, 9.0, 30.0, 30.0]).tuning.close_times == [9.0] * 3,
        "R7 stored timings too long for one run are dropped")
+    limits = [tuned(c, [t] * 20, [o] * 20).travel_time
+              for c, t, o in ((60, 60.0, 1.5), (60, 60.0, 60.0), (45, 60.0, 60.0), (5, 3.8, 1.5))]
+    ok(limits == [60, 60, 60, 5], "R8 no travel time that the settings would refuse")
+    clean = tuned(12, [12.6] * 20, [4.0] * 20)
+    late = tuned(12, [12.6] * 16 + [17.5] * 4, [4.0] * 16 + [17.5] * 4)
+    ok((late.travel_time, late.trip_point) == (clean.travel_time, clean.trip_point) == (13.6, 18.4)
+       and tuned(12, [12.6] * 4 + [17.5]).travel_time == tuned(12, [12.6] * 5).travel_time,
+       "R9 one far slower run in five changes nothing")
+    ok(tuned(12, [12.6] * 16 + [14.5] * 4).travel_time == 15.5,
+       "R9b a door that is often a little slower gets the time it needs")
+    ok(tuned(15, [12.4] * 7 + [12.5, 13.5, 21.0], [2.6] * 10).travel_time == 15,
+       "R9c a freak close does not cut the setting short")
+    async def none(self):
+        return None
+
+    cm.async_dispatcher_connect = sm.async_dispatcher_connect = lambda *a: lambda: None
+    junk = [None, True, "9", "", float("nan"), float("inf"), -3, 0, 1e9, [], {}]
+    for stored in (junk * 3, "9", 9, {"a": 1}, None):
+        broken = dm.GarageDoor(hass, "e10", "Broken", "switch.btn", "binary_sensor.tilt", 15)
+        broken.restore(stored, stored, stored, stored, stored, None, stored, stored, stored)
+        ok((broken.travel_time, broken.trip_point) == (15, 40) and broken.motion is None
+           and broken.tuning.open_times == broken.tuning.close_times == [],
+           f"R10 damaged memory ({type(stored).__name__}): the door starts from its settings")
+        S["binary_sensor.tilt"] = "off"
+        broken = dm.GarageDoor(hass, "e10", "Broken", "switch.btn", "binary_sensor.tilt", 15)
+        broken.restore(stored, True, "mid", stopped=True, stopped_at=stored)
+        await broken.async_setup()
+        ok(broken.position_bounds == (0, 40),
+           f"R10b a stop in no direction ({type(stored).__name__}): the sensor places the door")
+        kept = types.SimpleNamespace(as_dict=lambda: stored, native_value=stored)
+
+        async def last(self):
+            return kept
+
+        for made, name in ((GarageCover, "async_get_last_extra_data"),
+                           (GaragePressGapSensor, "async_get_last_sensor_data")):
+            entity = made(types.SimpleNamespace(entry_id="e10", title="Broken", runtime_data=broken))
+            entity.hass, entity.entity_id = hass, "cover.broken"
+            setattr(type(entity), name, last)
+            if made is GarageCover:
+                type(entity).async_get_last_state = none
+            await entity.async_added_to_hass()
+        ok(broken.press_gap in (None, 9), f"R10c both entities still load ({type(stored).__name__})")
+
+    # its tenth close sets two late ones aside, and the entry reloads during that run
+    S["binary_sensor.tilt"] = "on"
+    late = tuned(15, [6.0] * 7 + [21.0, 22.0], [10.0] * 10)
+    await late.async_setup()
+    press(late)
+    clock.t += 6
+    S["binary_sensor.tilt"] = "off"
+    tilt(late, "off")
+    clock.t += 0.5
+    window = late.travel_time
+    late.async_shutdown()
+    again = dm.GarageDoor(hass, "e10", "Tune", "switch.btn", "binary_sensor.tilt", 15)
+    again.restore(**late.memory())
+    await again.async_setup()
+    clock.t += 0.5
+    before = len(presses)
+    await again.async_open()
+    ok(window == 22 and again.travel_time == 15 and again.motion == DIR_DOWN and len(presses) == before,
+       "R11 a reload that changes the travel time does not end the run: no press on a moving door")
+    fire_timers()
+    ok(again.is_closed, "R11b ... it ends when it would have")
 
     # S) only whole runs, seen by a live sensor, are timed
     def settled(tilt_state, travel=12):
@@ -994,18 +1061,34 @@ async def main():
         return door, shown, (saved["travel_time"], saved["sensor_trip_pct"])
 
     door, shown_tuned, saved = await save()
-    ok((shown_tuned["travel_time"], shown_tuned["sensor_trip_pct"]) == (13.5, 17.0) == (door.travel_time, door.trip_point),
+    ok((shown_tuned["travel_time"], shown_tuned["sensor_trip_pct"]) == (14.4, 19.1) == (door.travel_time, door.trip_point),
        "X8 a tuned door shows the numbers it uses")
     ok(saved == (12, 35.0) and len(door.tuning.close_times) == 6,
        "X8b saving them unchanged changes nothing: same setting, same timings")
     door, _, saved = await save(self_tuning=False)
-    ok(saved == (13.5, 17.0), "X9 switching self-tuning off keeps the numbers that were shown")
+    ok(saved == (14.4, 19.1), "X9 switching self-tuning off keeps the numbers that were shown")
+    again = dm.GarageDoor(hass, "e11", "Again", "switch.btn", "binary_sensor.tilt", *saved)
+    again.restore(**door.memory())
+    ok((again.travel_time, again.trip_point) == saved and again.tuning.close_times == [],
+       "X9b ... and switching it on again does not count the same timings twice")
     door, _, saved = await save(sensor_trip_pct=30.0)
-    ok(saved == (13.5, 30.0) and door.memory()["open_times"] == door.memory()["close_times"] == [],
+    ok(saved == (14.4, 30.0) and door.memory()["open_times"] == door.memory()["close_times"] == [],
        "X10 a changed number is the new setting, and timing starts over")
+    for other in ({"tilt_sensor": "binary_sensor.new"}, {"button_switch": "switch.new"}):
+        moved, _, kept = await save(**other)
+        entries[0].unique_id = "switch.a"
+        ok(kept == (14.4, 19.1) and moved.tuning.open_times == moved.tuning.close_times == [],
+           f"X12 another {next(iter(other))}: the numbers shown stay, timing starts over")
     again = dm.GarageDoor(hass, "e11", "Again", "switch.btn", "binary_sensor.tilt", *saved)
     again.restore(**door.memory())
     ok((again.travel_time, again.trip_point) == saved, "X10b ... so the door uses what was saved")
+    old = tuned(12, [13.1] * 5, [4.2] * 5).memory()
+    for relay, sensor, travel, left in (("switch.btn", "binary_sensor.tilt", 12, 5), ("switch.new", "binary_sensor.tilt", 12, 0),
+                                         ("switch.btn", "binary_sensor.new", 12, 0), ("switch.btn", "binary_sensor.tilt", 13, 0)):
+        again = dm.GarageDoor(hass, "e11", "Again", relay, sensor, travel)
+        again.restore(**json.loads(json.dumps(old)))
+        ok(len(again.tuning.close_times) == left,
+           f"X13 timings stay with the settings they were taken with ({relay}, {sensor}, {travel})")
     entries[0].runtime_data = tuned(12, [13.1] * 5, [4.2] * 3)
     counts = (await Flow().async_step_init())["description_placeholders"]
     del entries[0].runtime_data

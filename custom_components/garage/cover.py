@@ -70,7 +70,8 @@ class GarageCover(CoverEntity, RestoreEntity):
         await super().async_added_to_hass()
         extra = await self.async_get_last_extra_data()
         last = await self.async_get_last_state()
-        if extra is not None and "last_operation" in (kept := extra.as_dict()):
+        kept = extra.as_dict() if extra is not None else None
+        if isinstance(kept, dict) and "last_operation" in kept:
             self._door.restore(
                 kept.get("last_operation"),
                 kept.get("ambiguous"),
@@ -81,6 +82,7 @@ class GarageCover(CoverEntity, RestoreEntity):
                 kept.get("stopped_at"),
                 kept.get("motion"),
                 kept.get("window_ends"),
+                kept.get("timed_with"),
             )
         elif last is not None:  # stored before the door kept its own memory
             self._door.restore(

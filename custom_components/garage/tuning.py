@@ -9,18 +9,17 @@ before it is trusted.
 
 Built to make the door steadier, never touchier:
 
-- Preponderance of evidence. Nothing is tuned on fewer than MIN_SAMPLES
-  timings in a direction. From then on the configured travel time counts as
-  PRIOR_WEIGHT samples against the measured ones, so the answer moves only as
-  far as the evidence outweighs the setting, in either direction.
-- It errs long. What a set of closes says is its slowest close, setting aside
-  the single slowest (one freak timing changes nothing), plus TRAVEL_TAIL. A
-  travel time that is too long only confirms "closed" a little later; one
-  that is too short reads a good close as a reversal.
-- A close proves the travel is at least that long, never that it is shorter: a
-  tilt sensor can drop halfway down. Closes shorten the travel time only when
-  the sensor drops close to the end of the configured travel (NEAR_FLOOR), so
-  the window never ends more than 0.8 s before that travel does.
+- Nothing is tuned on fewer than MIN_SAMPLES timings in a direction.
+- The travel time is the longest of three: the setting, what the closes need and
+  what openings and closes together prove. It is never shorter than the setting,
+  because an early drop does not say that the door is fast: a tilt sensor can
+  drop halfway down. Too long only confirms "closed" a little later; too short
+  reads a good close as a reversal.
+- What the closes need is the slowest one plus TRAVEL_TAIL. The single slowest is
+  set aside, and up to one in five if they are far slower than usual: those
+  belong to something else than the door's own speed.
+- What both prove: an opening and a close make up one full travel and two delays,
+  and no delay is longer than MAX_DELAY.
 - The sensor has one trip point: it is fixed to the door. A timing also holds
   the opener's start-up and the sensor's delay, about the same each way, so it
   takes both directions to tell them from travel: their difference places the
@@ -33,6 +32,7 @@ Built to make the door steadier, never touchier:
 
 from __future__ import annotations
 
+from math import ceil
 from statistics import median
 from typing import Any
 
@@ -40,17 +40,16 @@ from .const import DIR_UP, MAX_TRAVEL_TIME
 
 KEEP = 20  # timings kept per direction
 MIN_SAMPLES = 5
-PRIOR_WEIGHT = 3.0
-MIN_SECONDS = 1.0  # a plausible press-to-edge time lies between these
+ONE_BAD_IN = 5  # so many closes may hold one that is far slower ...
+FAR_SLOWER = 1.25  # ... than this many times the usual one
+MIN_SECONDS = 0.1  # a contact at the floor opens well within a second
 MAX_SECONDS = MAX_TRAVEL_TIME
 # The travel is taken as this much longer than the slowest trusted close, so
 # the window has room to spare.
 TRAVEL_TAIL = 1.0
-# Longer than this is no delay: the travel time is too short, and the door's
-# model_residual has to show it.
+# The opener's start-up and the sensor's delay never take longer than this: the
+# rest of a timing is travel.
 MAX_DELAY = 3.0
-NEAR_FLOOR = 2.5  # seconds before the end of the configured travel ...
-NEAR_FLOOR_PART = 0.25  # ... and at most this part of it
 # An edge later than this many configured travels after the press belongs to
 # some other movement (a wall button), not to that press.
 LONGEST_RUN = 1.5
@@ -63,7 +62,7 @@ def _times(values: Any, longest: float) -> list[float]:
     good = [
         float(v)
         for v in values
-        if isinstance(v, (int, float)) and MIN_SECONDS <= v <= longest
+        if type(v) in (int, float) and MIN_SECONDS <= v <= longest
     ]
     return good[-KEEP:]
 
@@ -136,29 +135,31 @@ class Tuning:
     def _tuned(self, times: list[float]) -> bool:
         return self.enabled and len(times) >= MIN_SAMPLES
 
+    def _slowest_close(self) -> float:
+        """The slowest close to go by, without the ones set aside."""
+        closes = sorted(self.close_times)
+        far = FAR_SLOWER * median(closes)
+        aside = 1
+        while aside < len(closes) // ONE_BAD_IN and closes[-1 - aside] > far:
+            aside += 1
+        return closes[-1 - aside]
+
     def _refresh(self) -> None:
         travel = self.configured_travel_time
+        trip, delay = self.configured_trip_point, 0.0
+        both = self._tuned(self.open_times) and self._tuned(self.close_times)
+        needed = 0.0
         if self._tuned(self.close_times):
-            n = len(self.close_times)
-            slowest = sorted(self.close_times)[-2]
-            if self.configured_travel_time - slowest <= min(
-                NEAR_FLOOR, NEAR_FLOOR_PART * self.configured_travel_time
-            ):
-                travel = round(
-                    (
-                        PRIOR_WEIGHT * self.configured_travel_time
-                        + n * (slowest + TRAVEL_TAIL)
-                    )
-                    / (PRIOR_WEIGHT + n),
-                    1,
-                )
-        self.travel_time = travel
-        self.trip_point, self.delay = self.configured_trip_point, 0.0
-        if self._tuned(self.open_times) and self._tuned(self.close_times):
+            needed = self._slowest_close() + TRAVEL_TAIL
+        if both:
             up, down = median(self.open_times), median(self.close_times)
-            trip = 50.0 + 50.0 * (up - down) / travel
-            self.trip_point = round(min(99.0, max(1.0, trip)), 1)
-            self.delay = round(min(MAX_DELAY, max(0.0, (up + down - travel) / 2)), 2)
+            needed = max(needed, up + down - min(MAX_DELAY, up, down))
+        if needed > travel:
+            travel = min(MAX_TRAVEL_TIME, ceil(round(needed * 10, 6)) / 10)
+        if both:
+            trip = round(min(99.0, max(1.0, 50.0 + 50.0 * (up - down) / travel)), 1)
+            delay = round(min(MAX_DELAY, max(0.0, (up + down - travel) / 2)), 2)
+        self.travel_time, self.trip_point, self.delay = travel, trip, delay
 
     def summary(self) -> dict[str, Any]:
         """For display: what it uses and what it measured."""

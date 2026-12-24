@@ -53,7 +53,7 @@ class GarageSecondsSensor(RestoreSensor, SensorEntity):
         await super().async_added_to_hass()
         if self._current() is None:
             data = await self.async_get_last_sensor_data()
-            if data is not None and data.native_value is not None:
+            if data is not None and type(data.native_value) in (int, float):
                 self._restore(float(data.native_value))
         self.async_on_remove(
             async_dispatcher_connect(

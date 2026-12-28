@@ -8,12 +8,42 @@ Garage works out what the door is doing from relay presses, sensor changes and t
 never presses the button on its own, and says so when it isn't sure of the position.
 [SPEC.md](SPEC.md) describes the behavior exactly.
 
-## Install
+<!-- ha-marketplace:exclude-start -->
 
-1. In HACS, add this repository as a custom repository of the type **Integration** and download
-   **Garage**. Or copy `custom_components/garage/` into `<config>/custom_components/`.
-2. Restart Home Assistant and go to **Settings → Devices & services → Add integration → Garage**.
-3. Set up one garage door at a time.
+## Installation
+
+### Home Assistant Marketplace
+
+[![Open Garage in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=markfrancisonly&repository=ha-garage&category=integration)
+
+1. Open the button above as a Home Assistant administrator. The Marketplace
+   button requires Home Assistant 2026.11 or later.
+2. Connect GitHub if prompted, then add **markfrancisonly/ha-garage** as a
+   custom **Integration** repository and select **Install**.
+3. Restart Home Assistant if prompted, then [set up Garage](#set-up-garage).
+
+You can also use **Settings → Marketplace → Add from link** and paste
+`https://github.com/markfrancisonly/ha-garage`.
+
+<details>
+<summary>HACS or manual installation</summary>
+
+- **HACS** (Home Assistant before 2026.11) — Open **Custom repositories**, add
+  `https://github.com/markfrancisonly/ha-garage` as an **Integration**,
+  then download **Garage**.
+- **Manual** — Copy the `custom_components/garage` directory from this
+  repository into `config/custom_components/`.
+
+Restart Home Assistant, then continue with setup.
+
+</details>
+
+<!-- ha-marketplace:exclude-end -->
+
+## Set up Garage
+
+1. Go to **Settings → Devices & services → Add integration → Garage**.
+2. Set up one garage door at a time.
    - Under **Door name**, enter a name such as *Left garage door*.
    - For **Opener switch**, select the switch wired to the wall button. It must turn itself off
      after a brief pulse.
